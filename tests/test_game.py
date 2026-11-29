@@ -1213,3 +1213,11 @@ def test_plays_without_reading_signs_if_the_reader_cant_be_downloaded(monkeypatc
 
     assert game_module.load_sign_reader() is None
     assert "Not reading signs: Couldn't download" in capsys.readouterr().out
+
+
+def test_two_games_begun_in_the_same_second_are_saved_apart(tmp_path):
+    first = game_module._new_folder(tmp_path / "runs", "20261129-120000")
+    second = game_module._new_folder(tmp_path / "runs", "20261129-120000")
+
+    assert first.name == "20261129-120000" and second.name == "20261129-120000-2"
+    assert first.is_dir() and second.is_dir()

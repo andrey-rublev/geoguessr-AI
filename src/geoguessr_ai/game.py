@@ -326,8 +326,7 @@ class OpenGuessrBot:
         s = self.settings
         run_dir = None
         if s.debug_dir is not None:
-            run_dir = Path(s.debug_dir) / datetime.now().strftime("%Y%m%d-%H%M%S")
-            run_dir.mkdir(parents=True, exist_ok=True)
+            run_dir = _new_folder(Path(s.debug_dir), datetime.now().strftime("%Y%m%d-%H%M%S"))
         rounds = 1 if s.dry_run else s.rounds
         if s.dry_run:
             print("Dry run: one round, no clicks. The mouse still hovers, drags and zooms.")
@@ -1246,6 +1245,20 @@ def _shows_sun(view: Image.Image) -> bool:
 def _compass_point(degrees: float) -> str:
     points = ("north", "north-east", "east", "south-east", "south", "south-west", "west")
     return (*points, "north-west")[round(degrees / 45) % 8]
+
+
+def _new_folder(parent: Path, name: str) -> Path:
+    """A folder of ``parent``'s by ``name``, made now: ``name-2`` and on if another game, as on
+    another of the bot's screens, began in the same second."""
+    parent.mkdir(parents=True, exist_ok=True)
+    for tries in range(1, 100):
+        folder = parent / (name if tries == 1 else f"{name}-{tries}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+    raise FileExistsError(parent / name)
 
 
 def _is_red(patch: Image.Image) -> bool:

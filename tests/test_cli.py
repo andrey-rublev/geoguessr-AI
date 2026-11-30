@@ -221,6 +221,42 @@ def test_hidden_plays_on_a_screen_of_its_own_in_wsl(monkeypatch):
         main(["play", "--hidden", "--browser"])
 
 
+@pytest.mark.parametrize("asked", [["--screen", "2"], ["--screen=2"]])
+def test_hidden_plays_on_the_screen_asked_for(monkeypatch, asked):
+    ran = []
+
+    class Bot:
+        def __init__(self, command):
+            ran.append(command)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(config, "_distro", "Ubuntu")
+    monkeypatch.setattr(cli.subprocess, "Popen", Bot)
+
+    main(["play", "--hidden", *asked, "--rounds", "20"])
+
+    assert ran[0][ran[0].index("scripts/wsl_screen.sh") :] == [
+        "scripts/wsl_screen.sh",
+        "--screen",
+        "2",
+        "play",
+        "--rounds",
+        "20",
+    ]
+
+
+def test_only_a_hidden_screen_has_a_number(monkeypatch):
+    monkeypatch.setattr(cli, "_run_bot", lambda *a: pytest.fail("played with no screen to play on"))
+
+    with pytest.raises(SystemExit, match="add --hidden"):
+        main(["play", "--screen", "2"])
+    with pytest.raises(SystemExit):  # there are only so many
+        build_parser().parse_args(["play", "--hidden", "--screen", "9"])
+
+
 def test_keeps_the_computer_awake_but_lets_the_screen_go_dark_on_a_screen_of_its_own(monkeypatch):
     class Bot:
         def __init__(self, command):
@@ -252,7 +288,12 @@ def test_on_a_screen_of_its_own_it_joins_there_not_in_a_browser(monkeypatch):
     main(["friends", "--join", "EW2-78U", "--own-screen"])
 
     assert ran[0].join == "EW278U" and not ran[0].browser
-    assert build_parser().parse_args(["play", "--own-screen"]).own_screen
+    assert build_parser().parse_args(["play", "--own-screen"]).own_screen == 1
+    assert (
+        build_parser().parse_args(["play", "--own-screen", "2", "--layout", "a.json"]).own_screen
+        == 2
+    )
+    assert build_parser().parse_args(["play"]).own_screen is None
 
 
 def test_finding_the_game_joins_the_room_first(monkeypatch, capsys):

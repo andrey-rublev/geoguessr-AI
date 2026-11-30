@@ -9,14 +9,29 @@
 #
 # which `geoguessr-ai friends --join EW2-78U --hidden` runs from Windows. Set up once with
 # scripts/wsl_setup.sh.
+#
+# A bot can play on each of several such screens at once: `--screen 2` first plays on the second,
+# with a Chrome of its own, watched at http://localhost:6081.
 set -u
 
-SCREEN=:99
+NUMBER=1
+if [ "${1:-}" = --screen ]; then
+    NUMBER=${2:-}
+    shift 2 || shift $#
+fi
+case $NUMBER in
+[1-3]) ;;
+*) echo "--screen takes the screen's number: 1, 2 or 3."; exit 2 ;;
+esac
+SCREEN=:$((98 + NUMBER))
 SIZE=1920x1080x24
-VNC_PORT=5999
-VIEW_PORT=6080
+VNC_PORT=$((5998 + NUMBER))
+VIEW_PORT=$((6079 + NUMBER))
 VENV=${GEOGUESSR_VENV:-$HOME/geoguessr-venv}
 PROFILE=$HOME/.geoguessr-chrome
+[ "$NUMBER" = 1 ] || PROFILE=$PROFILE-$NUMBER
+# The bot on this screen, and no other: the first one's, from before there were more, says no number.
+[ "$NUMBER" = 1 ] && MINE="--own-screen( 1)?( --|$)" || MINE="--own-screen $NUMBER( --|$)"
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 # For the desktop app: is this Ubuntu set up to play?
@@ -53,16 +68,15 @@ if [ ! -e "$HOME/.cache/geoguessr-ai" ] && [ -d "$WINDOWS_HOME/.cache/geoguessr-
 fi
 
 if timeout 1 xdpyinfo -display "$SCREEN" >/dev/null 2>&1; then
-    if pgrep -f "$VENV/bin/geoguessr-ai" >/dev/null; then
-        echo "The bot is already running on its screen, in another window."
+    if pgrep -f "$VENV/bin/geoguessr-ai .*$MINE" >/dev/null; then
+        echo "The bot is already running on screen $NUMBER, in another window."
         exit 1
     fi
-    # Left behind by a run that was cut off.
-    pkill -f "Xvfb $SCREEN"
-    pkill -f "rfbport $VNC_PORT"
-    pkill -f "websockify .*$VIEW_PORT"
-    pkill -f "user-data-dir=$PROFILE"
-    pkill openbox
+    # Left behind by a run that was cut off. Its window manager goes with its screen.
+    pkill -f "Xvfb $SCREEN( |$)"
+    pkill -f "rfbport $VNC_PORT( |$)"
+    pkill -f "websockify .*:$VIEW_PORT( |$)"
+    pkill -f "user-data-dir=$PROFILE( |$)"
     sleep 1
 fi
 Xvfb "$SCREEN" -screen 0 "$SIZE" -nolisten tcp >/dev/null 2>&1 &
@@ -112,4 +126,4 @@ case " $* " in
     layout=(--layout layout-party-wsl.json) ;;
 esac
 export PYTHONUNBUFFERED=1  # say each step as it happens, through wsl too
-cd "$REPO" && "$VENV/bin/geoguessr-ai" "$@" --own-screen "${layout[@]}"
+cd "$REPO" && "$VENV/bin/geoguessr-ai" "$@" --own-screen "$NUMBER" "${layout[@]}"

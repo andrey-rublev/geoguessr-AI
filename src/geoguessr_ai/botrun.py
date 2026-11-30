@@ -16,14 +16,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .config import REPO, wsl_command
+from .config import HIDDEN_SCREENS, REPO, wsl_command
 from .geo import openguessr_score
 from .lineup import BY_NAME, DEFAULT
 
 MODES = ("friends", "play")
-PLACES = ("hidden", "browser", "screen")
+HIDDEN = ("hidden", *(f"hidden-{n}" for n in range(2, HIDDEN_SCREENS + 1)))
+PLACES = (*HIDDEN, "browser", "screen")
+
+
+def screen_of(place: str) -> int:
+    """Which hidden screen ``place`` is: 1 for the first, ``hidden``, or 2 for ``hidden-2``."""
+    return int(place.rpartition("-")[2]) if place in HIDDEN[1:] else 1
+
+
 PLACE_NAMES = {
     "hidden": "on the bot's screen",
+    **{place: f"on the bot's screen {screen_of(place)}" for place in HIDDEN[1:]},
     "browser": "in the bot's browser window",
     "screen": "in your browser",
 }
@@ -113,7 +122,12 @@ class Choices:
 
     @property
     def hidden(self) -> bool:
-        return self.where == "hidden"
+        return self.where in HIDDEN
+
+    @property
+    def screen(self) -> int:
+        """Which hidden screen it plays on, if it plays on one."""
+        return screen_of(self.where)
 
     def arguments(self) -> list[str]:
         """These choices as a ``geoguessr-ai`` command's arguments."""
@@ -122,8 +136,12 @@ class Choices:
             arguments += ["--join", self.room]
         if self.mode == "play":
             arguments += ["--rounds", str(self.rounds)]
-        if self.where != "screen":
-            arguments.append(f"--{self.where}")
+        if self.hidden:
+            arguments.append("--hidden")
+            if self.screen > 1:
+                arguments += ["--screen", str(self.screen)]
+        elif self.where == "browser":
+            arguments.append("--browser")
         if self.collect:  # no model, signs, walking or sun: only the rounds, saved
             arguments.append("--collect")
         else:
@@ -413,13 +431,21 @@ def _bot_program() -> list[str]:
     return [str(python), "-m", "geoguessr_ai"]
 
 
-def _signal_on_its_screen(signal: str) -> bool:
-    """Signal the bot on its screen in WSL: as Ctrl+C would with INT, so that it sums up and the
-    screen is tidied away. Whether there was one."""
+def on_screen_pattern(screen: int) -> str:
+    """What ``pkill -f`` finds the bot on hidden screen ``screen`` by, and no other: the brackets
+    keep it from matching the command that carries it. scripts/wsl_screen.sh runs the bot with
+    ``--own-screen`` and the screen's number, which the first screen's had none of before there
+    were more."""
+    number = "( 1)?" if screen == 1 else f" {screen}"
+    return f"[b]in/geoguessr-ai .*--own-screen{number}( --|$)"
+
+
+def _signal_on_its_screen(signal: str, screen: int = 1) -> bool:
+    """Signal the bot on hidden screen ``screen`` in WSL: as Ctrl+C would with INT, so that it
+    sums up and the screen is tidied away. Whether there was one."""
     try:
         done = subprocess.run(
-            # The brackets keep the pattern from matching the command that carries it.
-            wsl_command("pkill", f"-{signal}", "-f", "[b]in/geoguessr-ai"),
+            wsl_command("pkill", f"-{signal}", "-f", on_screen_pattern(screen)),
             capture_output=True,
             timeout=30,
             creationflags=NO_WINDOW,
@@ -466,7 +492,7 @@ class BotRun:
     def _run(self) -> None:
         if self.choices.hidden:
             for _ in range(LEFTOVER_TRIES):
-                if not _signal_on_its_screen("INT"):
+                if not _signal_on_its_screen("INT", self.choices.screen):
                     break
                 time.sleep(LEFTOVER_WAIT_S)
         with self._starting:
@@ -527,10 +553,10 @@ class BotRun:
             process.stdin.close()
         for _ in range(STOP_TRIES):
             if self.choices.hidden:
-                _signal_on_its_screen("INT")
+                _signal_on_its_screen("INT", self.choices.screen)
             if self.over.wait(STOP_WAIT_S):
                 return
         if self.choices.hidden:
-            _signal_on_its_screen("KILL")
+            _signal_on_its_screen("KILL", self.choices.screen)
         _end_process_tree(process)
         self.over.wait()

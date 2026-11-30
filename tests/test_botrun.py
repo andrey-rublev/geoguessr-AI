@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 import threading
@@ -62,6 +63,18 @@ def played(lines=GAME, choices=Choices()):
 )
 def test_the_choices_made_become_a_command(choices, arguments):
     assert choices.arguments() == arguments
+
+
+def test_each_hidden_screen_after_the_first_is_asked_for_by_its_number():
+    first = Choices.read({"mode": "play", "where": "hidden", "rounds": 5})
+    third = Choices.read({"mode": "play", "where": "hidden-3", "rounds": 5})
+
+    assert first.arguments()[:4] == ["play", "--rounds", "5", "--hidden"]
+    assert third.arguments()[:6] == ["play", "--rounds", "5", "--hidden", "--screen", "3"]
+    assert third.hidden and third.screen == 3 and "--stop-on-eof" not in third.arguments()
+    assert Progress(third).place == "on the bot's screen 3"
+    with pytest.raises(ValueError):
+        Choices.read({"mode": "play", "where": "hidden-9", "rounds": 5})
 
 
 def test_collecting_asks_for_nothing_but_the_rounds():
@@ -340,30 +353,50 @@ def test_stops_the_bot_by_closing_its_input_and_hears_it_out():
     assert run.progress.phase == "stopped"
 
 
-def test_stops_the_bot_on_its_own_screen_with_a_signal(monkeypatch):
+@pytest.mark.parametrize(("where", "screen"), [("hidden", 1), ("hidden-3", 3)])
+def test_stops_the_bot_on_its_own_screen_with_a_signal(monkeypatch, where, screen):
     signals = []
 
-    def signal(kind):
+    def signal(kind, on):
         if run.process is None:  # nothing left behind to clear away
             return False
-        signals.append(kind)
+        signals.append((kind, on))
         run.process.kill()  # as Ctrl+C would stop it, there
         return True
 
     monkeypatch.setattr(botrun, "_signal_on_its_screen", signal)
-    run = BotRun(Choices(), lambda: None, [sys.executable, "-c", "input()"])
+    run = BotRun(Choices(where=where), lambda: None, [sys.executable, "-c", "input()"])
     run.start()
     while not (run.process or run.over.is_set()):
         run.over.wait(0.01)
 
     run.stop()
 
-    assert signals == ["INT"] and run.over.is_set() and run.progress.phase == "stopped"
+    assert signals == [("INT", screen)] and run.over.is_set() and run.progress.phase == "stopped"
+
+
+@pytest.mark.parametrize(
+    ("screen", "command", "found"),
+    [
+        (1, "bin/geoguessr-ai play --collect --own-screen 1 --layout layout-wsl.json", True),
+        (1, "bin/geoguessr-ai play --collect --own-screen --layout layout-wsl.json", True),
+        (1, "bin/geoguessr-ai friends --layout mine.json --own-screen 1", True),
+        (1, "bin/geoguessr-ai play --own-screen 2 --layout layout-wsl.json", False),
+        (2, "bin/geoguessr-ai play --own-screen 2 --layout layout-wsl.json", True),
+        (2, "bin/geoguessr-ai play --own-screen --layout layout-wsl.json", False),
+        (2, "bin/geoguessr-ai play --own-screen 1", False),
+    ],
+)
+def test_finds_the_bot_on_its_own_hidden_screen_and_no_other(screen, command, found):
+    # pkill's patterns are POSIX extended ones, which these are too.
+    assert bool(re.search(botrun.on_screen_pattern(screen), command)) is found
+    pattern = botrun.on_screen_pattern(screen)
+    assert not re.search(pattern, f"pkill -INT -f {pattern}")  # nor pkill, carrying it
 
 
 def test_a_bot_left_behind_on_its_screen_goes_first(monkeypatch):
     left_behind = [True, True, False]
-    monkeypatch.setattr(botrun, "_signal_on_its_screen", lambda kind: left_behind.pop(0))
+    monkeypatch.setattr(botrun, "_signal_on_its_screen", lambda kind, on: left_behind.pop(0))
     monkeypatch.setattr(botrun, "LEFTOVER_WAIT_S", 0.0)
 
     run = bot("print('Round 1')", Choices())
@@ -406,7 +439,7 @@ def test_a_stop_while_the_bot_is_starting_still_stops_it(monkeypatch):
 
 
 def test_stopping_before_the_bot_has_started_leaves_it_unstarted(monkeypatch):
-    def asked_meanwhile(kind):
+    def asked_meanwhile(kind, on):
         run.asked_to_stop = True
         return False
 

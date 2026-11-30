@@ -113,6 +113,16 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .place-busy { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 3px; background: var(--plot); color: var(--paper); font: 600 11px/1.5 var(--display); letter-spacing: .04em; vertical-align: 1px; }
 .place-busy.done { background: transparent; color: var(--ink-soft); box-shadow: inset 0 0 0 1px var(--ink-soft); }
 .place-says { grid-column: 2; font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); }
+/* Which hidden screen: a bot can play on each at once. A dot marks one with a game on. */
+.screens { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px 36px; }
+.screens-name { margin-right: 2px; font-size: 12.5px; color: var(--ink-soft); }
+.screen-pick { position: relative; cursor: pointer; }
+.screen-pick input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.screen-pick span { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 34px; padding: 2px 9px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink-soft); font: 600 13px/1.5 var(--display); }
+.screen-pick:hover span { border-color: var(--ink); color: var(--ink); }
+.screen-pick input:checked + span { border-color: var(--plot); box-shadow: inset 0 0 0 1px var(--plot); color: var(--ink); }
+.screen-pick input:focus-visible + span { outline: 2px solid var(--plot); outline-offset: 2px; }
+.screen-pick.busy span::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--plot); }
 .set-up {
   margin: 4px 0 4px 36px; padding: 2px 8px;
   background: none; border: 1px solid var(--plot); border-radius: 4px; color: var(--plot); font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -298,6 +308,12 @@ iframe { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--ink); back
         <span class="place-name">On a hidden screen <span class="place-busy" id="hidden-busy" hidden></span></span>
         <span class="place-says" id="hidden-says">Your mouse and screen stay yours.</span>
       </label>
+      <div class="screens" id="hidden-screens" role="radiogroup" aria-labelledby="screens-name" hidden>
+        <span class="screens-name" id="screens-name">Screen</span>
+        <label class="screen-pick" id="screen-pick-1"><input type="radio" name="screen" value="1" checked aria-label="Screen 1"><span>1</span></label>
+        <label class="screen-pick" id="screen-pick-2"><input type="radio" name="screen" value="2" aria-label="Screen 2"><span>2</span></label>
+        <label class="screen-pick" id="screen-pick-3"><input type="radio" name="screen" value="3" aria-label="Screen 3"><span>3</span></label>
+      </div>
       <button type="button" class="set-up" id="set-up-ubuntu" hidden>Set it up</button>
       <label class="place">
         <input type="radio" name="where" value="browser">
@@ -309,7 +325,7 @@ iframe { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--ink); back
         <span class="place-name">On this screen <span class="place-busy" id="screen-busy" hidden></span></span>
         <span class="place-says" id="screen-says">Open the game first. It takes over your mouse until you press F8.</span>
       </label>
-      <p class="hint" id="places-hint" hidden>A bot can play in each place at once. Pick one to see its game.</p>
+      <p class="hint" id="places-hint" hidden>A bot can play in each place at once, and on each hidden screen. Pick one to see its game.</p>
     </fieldset>
 
     <fieldset class="locked-choices">
@@ -1240,7 +1256,10 @@ function drawRounds(rounds) {
 }
 
 // The choices.
-const WHERE_NAMES = { hidden: "Hidden screen", browser: "Its own browser window", screen: "This screen" };
+const WHERE_NAMES = {
+  hidden: "Hidden screen", "hidden-2": "Hidden screen 2", "hidden-3": "Hidden screen 3",
+  browser: "Its own browser window", screen: "This screen",
+};
 const formatCode = (text) => {
   const code = text.replace(/[^0-9a-z]/gi, "").toUpperCase().slice(0, 6);
   return code.length > 3 ? `${code.slice(0, 3)}-${code.slice(3)}` : code;
@@ -1250,7 +1269,7 @@ function chosen() {
   return {
     mode: document.querySelector("[name=mode]:checked").value,
     room: $("#room").value,
-    where: document.querySelector("[name=where]:checked").value,
+    where: watching(),
     rounds: Number($("#rounds").value),
     model: (document.querySelector("[name=model]:checked") || { value: "hermes" }).value,
     speed: $("#speed").checked,
@@ -1263,7 +1282,9 @@ function chosen() {
 }
 
 function restore(saved) {
-  for (const [name, value] of [["mode", saved.mode], ["where", saved.where], ["model", saved.model]]) {
+  const where = saved.where && isHidden(saved.where) ? "hidden" : saved.where;
+  const screen = where === "hidden" ? String(HIDDEN.indexOf(saved.where) + 1) : null;
+  for (const [name, value] of [["mode", saved.mode], ["where", where], ["screen", screen], ["model", saved.model]]) {
     const radio = document.querySelector(`[name=${name}][value="${value}"]`);
     if (radio) radio.checked = true;
   }
@@ -1353,6 +1374,7 @@ function drawChoices() {
   else if (setup.wsl === false) hiddenSays.textContent = "Needs WSL, Windows' own Linux. Installing it takes a few minutes and may ask you to restart.";
   else hiddenSays.textContent = "Not set up yet. Setting it up downloads about 1.5 GB.";
   $("#set-up-ubuntu").hidden = setup.ubuntu !== false;
+  $("#hidden-screens").hidden = !isHidden(picks.where) || setup.ubuntu === false;
   $("#set-up-ubuntu").textContent = setup.wsl === false ? "Install WSL" : "Set it up";
   const fetching = setup.fetching;
   $("#set-up-model").hidden = setup.model !== false || Boolean(fetching);
@@ -1378,8 +1400,8 @@ function drawChoices() {
     if (fetching) blocked = setup.fetched === "hermes" ? "It's getting what it plays with: it only takes this once." : `It's getting ${fetching.what}.`;
     else if (setup.model === false && !picks.collect) blocked = (setup.fetched === "hermes" && setup.fetch_failed) || "It has no model to play with yet.";
     else if (!picks.collect && picks.model !== "hermes" && setup.models && setup.models[picks.model] === false) blocked = "That model isn't on this computer.";
-    else if (picks.where === "hidden" && checking) blocked = "Checking the hidden screen is set up…";
-    else if (picks.where === "hidden" && setup.ubuntu === false) blocked = "Set up the hidden screen, or choose another place.";
+    else if (isHidden(picks.where) && checking) blocked = "Checking the hidden screen is set up…";
+    else if (isHidden(picks.where) && setup.ubuntu === false) blocked = "Set up the hidden screen, or choose another place.";
     else if (picks.where === "browser" && setup.chrome === false) blocked = "Its own window needs Playwright.";
   }
   go.disabled = stopping || Boolean(blocked);
@@ -1390,23 +1412,35 @@ function drawChoices() {
 }
 
 // Which places have a game on, so you can see a bot playing at one while you look at another.
+// The hidden screens share one badge: how the game there goes, or with more, how many are on.
 function drawBusy() {
   const runs = (last && last.runs) || {};
-  let anyOn = false;
-  for (const place of PLACES) {
-    const run = runs[place];
-    const badge = document.getElementById(`${place}-busy`);
-    const on = Boolean(run && run.running);
-    anyOn ||= on;
-    badge.hidden = !on;
-    if (!on) continue;
-    const progress = run.progress || {};
+  const on = (place) => Boolean(runs[place] && runs[place].running);
+  const says = (progress = {}) => {
     const played = (progress.rounds || []).length;
-    badge.textContent = progress.attention ? "Needs you"
+    return progress.attention ? "Needs you"
       : progress.phase === "stopping" ? "Stopping"
       : played ? `Playing · round ${played.toLocaleString("en")}` : "Playing";
+  };
+  for (const place of ["browser", "screen"]) {
+    const badge = document.getElementById(`${place}-busy`);
+    badge.hidden = !on(place);
+    if (on(place)) badge.textContent = says(runs[place].progress);
   }
-  $("#places-hint").hidden = !anyOn;
+  const hiddenOn = HIDDEN.filter(on);
+  const badge = $("#hidden-busy");
+  badge.hidden = !hiddenOn.length;
+  if (hiddenOn.length === 1) badge.textContent = says(runs[hiddenOn[0]].progress);
+  else if (hiddenOn.some((place) => (runs[place].progress || {}).attention)) badge.textContent = "Needs you";
+  else badge.textContent = `${hiddenOn.length} playing`;
+  HIDDEN.forEach((place, i) => {
+    const pick = document.getElementById(`screen-pick-${i + 1}`);
+    const busy = on(place);
+    pick.classList.toggle("busy", busy);
+    const label = busy ? `Screen ${i + 1}, ${says(runs[place].progress).toLowerCase()}` : `Screen ${i + 1}`;
+    pick.querySelector("input").setAttribute("aria-label", label);
+  });
+  $("#places-hint").hidden = !PLACES.some(on);
 }
 
 const roundsOf = (count) => `${count.toLocaleString("en")} round${count === 1 ? "" : "s"}`;
@@ -1460,8 +1494,16 @@ function drawScreen() {
   }
 }
 
-const PLACES = ["hidden", "browser", "screen"];
-const watching = () => document.querySelector("[name=where]:checked").value;
+const HIDDEN = ["hidden", "hidden-2", "hidden-3"];
+const PLACES = [...HIDDEN, "browser", "screen"];
+const isHidden = (place) => HIDDEN.includes(place);
+// The place picked: a hidden screen is "hidden" for the first, or "hidden-2" and on.
+function watching() {
+  const where = document.querySelector("[name=where]:checked").value;
+  if (where !== "hidden") return where;
+  const screen = Number(document.querySelector("[name=screen]:checked").value);
+  return HIDDEN[screen - 1] || "hidden";
+}
 
 // The game at the place picked, with what was printed there just now (``fresh``) and before.
 function gameShown(fresh = {}) {
@@ -1579,7 +1621,7 @@ $("#room").addEventListener("input", (event) => {
 });
 $("#form").addEventListener("input", () => showProblem(""));
 $("#form").addEventListener("change", (event) => {
-  if (event.target.name === "where") {
+  if (event.target.name === "where" || event.target.name === "screen") {
     placeChosen = true;
     if (last) draw(gameShown());  // the game there, if there's one
   }
@@ -1594,7 +1636,7 @@ $("#set-up-ubuntu").addEventListener("click", (event) => {
   post("/setup", { what: state.setup.wsl === false ? "wsl" : "ubuntu" });
 });
 $("#set-up-model").addEventListener("click", () => post("/setup", { what: "model" }));
-$("#open-screen").addEventListener("click", () => post("/open-screen"));
+$("#open-screen").addEventListener("click", () => post("/open-screen", { where: watching() }));
 $("#use-screen").addEventListener("change", drawScreen);
 $("#needs-you-show").addEventListener("click", () => {
   $("#use-screen").checked = true;

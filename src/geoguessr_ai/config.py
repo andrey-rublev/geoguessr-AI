@@ -54,6 +54,11 @@ def wsl_distro() -> str:
     return _distro
 
 
+HIDDEN_SCREENS = 3
+"""How many hidden screens in WSL a bot can play on at once, each with a Chrome of its own. Each
+bot has the model to itself, so each takes 2 GB or more of memory."""
+
+
 def wsl_command(*command: str) -> list[str]:
     """What runs ``command`` in :func:`wsl_distro`, from this folder."""
     return ["wsl", "-d", wsl_distro(), "--cd", str(REPO), "-e", *command]

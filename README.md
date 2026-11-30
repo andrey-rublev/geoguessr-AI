@@ -35,7 +35,7 @@ Enter the room's code and press **Start the bot**, or choose **Solo game** and h
 - **In its own browser window** needs nothing more, but OpenGuessr's person check may stop it there.
 - **On this screen** plays in your own browser, taking over your mouse until you press F8.
 
-A bot can play in each place at once, say collecting rounds on the hidden screen and in its own window: pick a place to see its game, or start one there.
+A bot can play in each place at once, and on up to three hidden screens, say collecting rounds on two of them: pick a place, or a screen's number, to see its game or start one there. Each bot takes 2 GB or more of memory.
 
 The map joins each guess to its answer: scroll to zoom, drag to move, and click a round to see it. To make it easier to beat, use **How it plays**: one view only (NMPZ) scores about 3,510 a round instead of 3,770, and turning off signs lowers it further. **Speed mode** guesses at once from the view each round starts with, without turning, walking or looking up.
 
@@ -69,6 +69,7 @@ Training runs cool, on a quarter of the CPU's threads, resting as long as it wor
 | Option for `play` and `friends` | What it does |
 | --- | --- |
 | `--hidden` | Plays on a screen of its own in WSL (set up once with `wsl -d Ubuntu -e bash scripts/wsl_setup.sh`), watched at `localhost:6080/vnc.html` |
+| `--screen N` | With `--hidden`, which of its screens to play on, 1 to 3, the second watched at `localhost:6081` |
 | `--browser` | Plays in a muted browser window of its own: `play` starts a game there, and for `friends`, join the room there or use `--join` |
 | `--rounds N` | How many rounds to play (`friends` plays as many as the host starts) |
 | `--model zeus` | Which model plays: `hermes` (the default) or `zeus`, or a model's file |

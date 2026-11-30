@@ -87,7 +87,7 @@ def test_offers_to_install_wsl_where_its_not_there(monkeypatch):
 def served(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "APP_DIR", tmp_path)
     monkeypatch.setattr(desktop, "LAST_CHOICES", tmp_path / "choices.json")
-    monkeypatch.setattr(botrun, "_signal_on_its_screen", lambda signal: False)
+    monkeypatch.setattr(botrun, "_signal_on_its_screen", lambda signal, screen: False)
     running = Served()
     yield running
     running.app.stop()
@@ -654,3 +654,36 @@ def test_without_a_hidden_screen_it_starts_out_on_its_own_browser_window(window,
     wait_until(window, "state !== null")
     assert window.is_checked("[name=where][value=hidden]")
     assert window.inner_text("#go-note").startswith("Set up the hidden screen")
+
+
+def test_plays_on_the_hidden_screen_picked_and_shows_which_have_a_game(window, served):
+    assert window.is_visible("#hidden-screens")
+    window.check("[name=mode][value=play]", force=True)
+    window.check("[name=screen][value='2']", force=True)
+    window.fill("#rounds", str(len(A_GAME)))
+    window.click("#go")
+    wait_until(window, "document.querySelectorAll('#plots .plot-line').length > 0")
+
+    run = served.app.runs["hidden-2"]
+    assert run.choices.arguments()[3:6] == ["--hidden", "--screen", "2"]
+    assert list(served.app.runs) == ["hidden-2"]
+    assert "Hidden screen 2" in window.inner_text("#playing-what")
+
+    # Screen 1 has no game: its own, empty, till one starts there.
+    window.check("[name=screen][value='1']", force=True)
+    wait_until(window, "document.querySelectorAll('#plots .plot-line').length === 0")
+    window.check("[name=where][value=browser]", force=True)
+    assert not window.is_visible("#hidden-screens")
+
+    # The window opens again on the screen last played on.
+    window.reload()
+    wait_until(window, "state !== null")
+    assert window.is_checked("[name=where][value=hidden]")
+    assert window.is_checked("[name=screen][value='2']")
+
+
+def test_only_a_hidden_screen_opens_in_a_browser(served):
+    with pytest.raises(urllib.error.HTTPError) as nowhere:
+        served.post("/open-screen", {"where": "browser"})
+    assert nowhere.value.code == 400
+    served.post("/open-screen", {"where": "hidden-3"})  # nothing there to open, which is fine

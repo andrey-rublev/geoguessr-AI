@@ -35,7 +35,15 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 from global_land_mask import globe
 
-from .botrun import NO_WINDOW, PLACES, BotRun, Choices, _bot_program, _end_process_tree
+from .botrun import (
+    HIDDEN,
+    NO_WINDOW,
+    PLACES,
+    BotRun,
+    Choices,
+    _bot_program,
+    _end_process_tree,
+)
 from .config import REPO, wsl_command, wsl_distros
 from .fetch import PACKS
 from .geo import inverse_mercator, mercator_xy
@@ -57,6 +65,9 @@ WINDOW_GONE_S = 5.0
 """How long the app lasts with no window open, which a window reloading needn't end it."""
 STILL_HERE_S = 2.0
 """How often to write to a window with nothing to say, which shows when it has closed."""
+SCREENS_SEEN_AT = " ".join(f"http://localhost:{6079 + n}" for n in range(1, len(HIDDEN) + 1))
+"""Where the window may show each hidden screen: scripts/wsl_screen.sh's viewer, at port 6080 for
+the first, 6081 for the second and so on."""
 MAX_REQUEST = 10_000
 LOG_NAME = "app.log"
 MUTEX = "geoguessr-AI"
@@ -389,7 +400,7 @@ def handler_for(app: App, port_host: str) -> type[BaseHTTPRequestHandler]:
                 self.send_header(
                     "Content-Security-Policy",
                     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                    "img-src data:; connect-src 'self'; frame-src http://localhost:6080; "
+                    f"img-src data:; connect-src 'self'; frame-src {SCREENS_SEEN_AT}; "
                     "base-uri 'none'; form-action 'none'",
                 )
             self.end_headers()
@@ -459,7 +470,10 @@ def handler_for(app: App, port_host: str) -> type[BaseHTTPRequestHandler]:
                     raise ValueError("The bot doesn't play there.")
                 threading.Thread(target=app.stop, args=(place,), daemon=True).start()
             elif route == "/open-screen":
-                run = app.runs.get("hidden")  # the only place with a screen to open
+                place = data.get("where", "hidden")
+                if place not in HIDDEN:  # the only places with a screen to open
+                    raise ValueError("The bot has no screen of its own there.")
+                run = app.runs.get(place)
                 if run is not None and run.progress.screen:
                     webbrowser.open(run.progress.screen)
             elif route == "/setup" and data.get("what") in ("wsl", "ubuntu", "model"):

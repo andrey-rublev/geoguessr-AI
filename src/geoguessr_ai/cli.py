@@ -12,7 +12,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
-from .config import DEFAULT_LAYOUT_PATH, PARTY_LAYOUT_PATH, WSL_DISTRO, wsl_command
+from .config import (
+    DEFAULT_LAYOUT_PATH,
+    HIDDEN_SCREENS,
+    PARTY_LAYOUT_PATH,
+    WSL_DISTRO,
+    wsl_command,
+)
 from .knowledge.evidence import DEFAULT_COVERAGE_STRENGTH
 from .lineup import BY_NAME, model_path
 from .model.backbone import DEFAULT_BACKBONE
@@ -735,10 +741,22 @@ def build_parser() -> argparse.ArgumentParser:
             "screen and mouse free (set up once with scripts/wsl_setup.sh)",
         )
         p.add_argument(
+            "--screen",
+            type=int,
+            choices=range(1, HIDDEN_SCREENS + 1),
+            default=1,
+            metavar="N",
+            help=f"with --hidden, which of its screens to play on, 1 to {HIDDEN_SCREENS}: a bot "
+            "can play on each at once, the second watched at localhost:6081/vnc.html",
+        )
+        p.add_argument(
             "--own-screen",
-            action="store_true",
-            help="the screen it plays on is its own, like scripts/wsl_screen.sh's: it starts at "
-            "once, with no mouse of yours to let go of",
+            type=int,
+            nargs="?",
+            const=1,
+            metavar="N",
+            help="the screen it plays on is its own, like scripts/wsl_screen.sh's, which says "
+            "which of them: it starts at once, with no mouse of yours to let go of",
         )
         p.add_argument(
             "--stop-on-eof",
@@ -951,8 +969,9 @@ def _play_hidden(argv: list[str], args: argparse.Namespace) -> None:
 
     print(f"Playing on a screen of the bot's own, in WSL's {WSL_DISTRO}.", flush=True)
     keep_awake(COMPUTER_AWAKE)  # this screen can go dark: the game isn't on it
+    screen = ["--screen", str(args.screen)] if args.screen > 1 else []
     try:
-        bot = subprocess.Popen(wsl_command("bash", "scripts/wsl_screen.sh", *argv))
+        bot = subprocess.Popen(wsl_command("bash", "scripts/wsl_screen.sh", *screen, *argv))
     except FileNotFoundError:
         raise SystemExit(
             "--hidden needs WSL: `wsl --install -d Ubuntu`, then, in this folder, "
@@ -964,6 +983,19 @@ def _play_hidden(argv: list[str], args: argparse.Namespace) -> None:
         code = bot.wait()
     if code not in (0, 130):  # 130: stopped by Ctrl+C
         raise SystemExit(code)
+
+
+def _without(argv: list[str], flag: str, option: str) -> list[str]:
+    """``argv`` less ``flag``, and less ``option`` and its value, either way it was given."""
+    kept, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg == option:
+            skip = True
+        elif arg != flag and not arg.startswith(f"{option}="):
+            kept.append(arg)
+    return kept
 
 
 def _print_anything() -> None:
@@ -978,8 +1010,10 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(argv)
     if getattr(args, "hidden", False):
-        _play_hidden([arg for arg in argv if arg != "--hidden"], args)
+        _play_hidden(_without(argv, "--hidden", "--screen"), args)
         return
+    if getattr(args, "screen", 1) > 1:
+        raise SystemExit("--screen picks which hidden screen to play on: add --hidden")
     try:
         if getattr(args, "stop_on_eof", False):
             from .botrun import stop_on_eof

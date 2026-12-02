@@ -76,6 +76,9 @@ class FakeControls:
     def press(self, key):
         self.keys.append(key)
 
+    def reload(self):
+        self.keys.append("reload")
+
     def move(self, p):
         pass
 
@@ -1221,3 +1224,26 @@ def test_two_games_begun_in_the_same_second_are_saved_apart(tmp_path):
 
     assert first.name == "20261129-120000" and second.name == "20261129-120000-2"
     assert first.is_dir() and second.is_dir()
+
+
+def test_loads_the_page_afresh_every_so_often_in_place_of_continue(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    controls = FakeControls()
+    settings = BotSettings(rounds=5, views=4, debug_dir=tmp_path, fresh_page_every=2)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), controls).play()
+
+    assert controls.keys.count("reload") == 2  # after rounds 2 and 4
+    assert controls.clicks.count(LAYOUT.continue_button) == 3
+    assert capsys.readouterr().out.count("loading the page afresh") == 2
+
+
+def test_presses_continue_every_round_unless_asked_to_reload(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    controls = FakeControls()
+    settings = BotSettings(rounds=3, views=4, debug_dir=tmp_path)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), controls).play()
+
+    assert "reload" not in controls.keys
+    assert controls.clicks.count(LAYOUT.continue_button) == 3

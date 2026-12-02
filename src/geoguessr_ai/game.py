@@ -56,6 +56,13 @@ CLEAR_SKY = 0.15
 or less."""
 TILT_DRAGS, TILT_TOLERANCE = 3, 5.0
 """Tilting takes at most this many drags, stopping within this many degrees."""
+FRESH_PAGE_EVERY = 50
+"""On a screen or in a browser of the bot's own, every so many rounds load the page afresh in
+place of pressing Continue. Over a long game Chrome holds on to more and more: three bots at
+once had taken 17 GB between them by round 480, which left Ubuntu none, and it shut down. A
+reload gives that back, and costs a few seconds."""
+FRESH_PAGE_WAIT = 6.0
+"""How long the page takes to load afresh, before the next round's own wait for Street View."""
 CAMERA_TRIES = 3
 """Times per game to try measuring Street View's camera (see :mod:`.camera`)."""
 CAMERA_DRAG = 0.35
@@ -196,6 +203,9 @@ class BotSettings:
     """Multiplayer: how often to look whether a round has begun or ended."""
     dry_run: bool = False
     debug_dir: Path | None = Path("runs")
+    fresh_page_every: int = 0
+    """Load the page afresh in place of pressing Continue every so many rounds, to free the
+    memory the browser gathers (0 = never; see :data:`FRESH_PAGE_EVERY`)."""
 
 
 @dataclass
@@ -475,8 +485,18 @@ class OpenGuessrBot:
                 if folder is not None:
                     _try_saving(self._save_reading, folder, reading)
             if not s.party:
-                self._press_continue(folder)
+                if s.fresh_page_every and number % s.fresh_page_every == 0:
+                    self._fresh_page()
+                else:
+                    self._press_continue(folder)
         return placement
+
+    def _fresh_page(self) -> None:
+        """Load the page afresh, which starts a round of its own, freeing what the browser
+        has gathered over the game so far."""
+        print("  loading the page afresh, to free the memory the browser has gathered")
+        self.controls.reload()
+        self.controls.sleep(FRESH_PAGE_WAIT)
 
     def _early_pin(self, look: Look) -> Placement | None:
         """In a room, a pin from what the first look shows, placed quickly and without zooming

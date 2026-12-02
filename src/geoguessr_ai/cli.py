@@ -554,7 +554,15 @@ def cmd_play(args: argparse.Namespace) -> None:
         raise SystemExit("--learn saves every round to learn from: leave out --no-save")
     if args.learn and args.no_answers:
         raise SystemExit("--learn reads every round's answer: leave out --no-answers")
-    _run_bot(args, _bot_settings(args, record_answers=not args.no_answers))
+    from .game import FRESH_PAGE_EVERY
+
+    own = args.browser or args.own_screen  # where reloading the page troubles no one
+    settings = _bot_settings(
+        args,
+        record_answers=not args.no_answers,
+        fresh_page_every=FRESH_PAGE_EVERY if own else 0,
+    )
+    _run_bot(args, settings)
 
 
 def cmd_friends(args: argparse.Namespace) -> None:

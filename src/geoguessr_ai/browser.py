@@ -59,6 +59,15 @@ def _open(page, url: str) -> None:
             raise ConnectionError(f"Couldn't open {url}: check your connection. ({why})") from None
 
 
+def _reload(page) -> None:
+    """Load the page afresh, like :func:`_open`: adverts slow to load stop nothing."""
+    try:
+        page.reload()
+    except Exception as error:  # noqa: BLE001 - Playwright's, of a kind only it can import
+        if type(error).__name__ != "TimeoutError":
+            raise
+
+
 class BrowserSession:
     """A Chrome window of the bot's own, run by a thread of its own: :meth:`call` hands it work
     from any thread and waits for the result."""
@@ -246,6 +255,14 @@ class BrowserControls(Controls):
             print(f"    [dry-run] would press {key}")
             return
         self.session.call(lambda page: page.keyboard.press(KEYS.get(key, key)))
+
+    def reload(self) -> None:
+        """Load the page afresh: F5 pressed in the page itself doesn't."""
+        self.check()
+        if self.dry_run:
+            print("    [dry-run] would reload the page")
+            return
+        self.session.call(_reload)
 
     def drag(self, start: Point, dx: int, dy: int = 0, duration: float = 0.5) -> None:
         self.move(start)

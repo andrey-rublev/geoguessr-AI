@@ -449,3 +449,15 @@ def test_stopping_before_the_bot_has_started_leaves_it_unstarted(monkeypatch):
 
     assert run.over.wait(5.0)
     assert run.process is None and run.progress.phase == "stopped"
+
+
+def test_a_game_cut_short_by_ubuntu_shutting_down_says_so():
+    progress = Progress(Choices.read({"mode": "play", "where": "hidden-2", "rounds": 5000}))
+    for number in (1, 2, 3):
+        progress.read(f"Round {number}")
+    progress.read("Terminated")
+
+    progress.finish(0, asked_to=False)
+
+    assert progress.phase == "failed" and progress.headline == "The bot stopped"
+    assert progress.detail.startswith("Ubuntu shut down after 3 of 5,000 rounds")

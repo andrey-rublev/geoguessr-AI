@@ -108,6 +108,10 @@ class Controls:
             return
         self._gui.press(key)
 
+    def reload(self) -> None:
+        """Load the page afresh, as F5 does."""
+        self.press("f5")
+
     def drag(self, start: Point, dx: int, dy: int = 0, duration: float = 0.5) -> None:
         """Drag by (``dx``, ``dy``) from ``start``, pausing before release so maps don't glide."""
         self.move(start)

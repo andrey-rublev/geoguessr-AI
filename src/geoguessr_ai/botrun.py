@@ -188,6 +188,8 @@ class Progress:
 
     def __init__(self, choices: Choices) -> None:
         self.place = PLACE_NAMES[choices.where]
+        self.wanted = choices.rounds if choices.mode == "play" else 0
+        """How many rounds the game was to last, if it was to stop by itself."""
         self.phase = "starting"
         """starting, joining, waiting, playing, stopping, stopped or failed."""
         self.headline, self.detail = "Starting the bot", "Loading the model"
@@ -220,7 +222,14 @@ class Progress:
     def finish(self, code: int, asked_to: bool) -> None:
         """The bot has exited with ``code``, having been ``asked_to`` or not."""
         self.attention, self.screen = None, ""
-        if asked_to or code in (0, 130):  # 130: stopped by Ctrl+C
+        cut_short = not asked_to and code == 0 and 0 < len(self.rounds) < self.wanted
+        if cut_short and self.last_said == "Terminated":  # as by Ubuntu, shutting down
+            self.phase, self.headline = "failed", "The bot stopped"
+            self.detail = (
+                f"Ubuntu shut down after {len(self.rounds):,} of {self.wanted:,} rounds, as it "
+                "does when it runs out of memory. Start the game again to carry on."
+            )
+        elif asked_to or code in (0, 130):  # 130: stopped by Ctrl+C
             self.phase = "failed" if self.reason else "stopped"
             ended = "Stopped" if asked_to or code else "Finished"
             self.headline = "The bot stopped" if self.reason else ended

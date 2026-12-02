@@ -121,6 +121,18 @@ def test_can_play_in_a_browser_of_its_own_with_a_layout_of_its_own():
     assert cli._browser_layout(Path("layout.json"), False).name == "layout.json"
 
 
+@pytest.mark.parametrize(("asked", "every"), [([], 0), (["--browser"], 50), (["--own-screen"], 50)])
+def test_reloads_the_page_now_and_then_only_where_the_bot_has_it_to_itself(
+    monkeypatch, asked, every
+):
+    ran = []
+    monkeypatch.setattr(cli, "_run_bot", lambda args, settings: ran.append(settings))
+
+    main(["play", *asked])
+
+    assert ran[0].fresh_page_every == every
+
+
 def test_friends_joins_a_room_by_its_code_in_a_browser_of_its_own(monkeypatch):
     ran = []
     monkeypatch.setattr(cli, "_run_bot", lambda args, settings: ran.append(args))

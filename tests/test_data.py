@@ -109,3 +109,39 @@ def test_embedding_carries_on_where_a_stopped_run_left_off(tmp_path):
         assert saved["lat"].tolist() == list(range(7))
         assert saved["embeddings"].shape == (7, 4)
     assert not progress_path(out).exists()
+
+
+def test_embedding_prepares_each_batch_ahead_and_keeps_them_in_order(tmp_path):
+    import numpy as np
+    import torch
+
+    from geoguessr_ai.model.embed import embed_items
+
+    class Encoder:
+        """Prepares a photo as its colour, and embeds that: so each row says which it was."""
+
+        name = "fake"
+
+        def prepare(self, images):
+            return [im.getpixel((4, 4))[0] for im in images]
+
+        def encode_prepared(self, shades):
+            return torch.tensor([[float(s), 1.0] for s in shades])
+
+        def encode(self, images):
+            raise AssertionError("embedded without being prepared ahead")
+
+    def photo(shade):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (8, 8), (shade, shade, shade)).save(jpeg, "PNG")
+        return jpeg.getvalue()
+
+    shades = [0, 40, 80, 120, 160, 200, 240]
+    items = [(f"photo{i}", photo(s), float(i), 2.0) for i, s in enumerate(shades)]
+    items.insert(3, ("broken", b"not a picture", 9.0, 9.0))
+    out = tmp_path / "x.npz"
+
+    assert embed_items(Encoder(), items, out, batch_size=3) == len(shades)
+    with np.load(out) as saved:
+        assert saved["ids"].tolist() == [f"photo{i}" for i in range(len(shades))]
+        assert saved["embeddings"][:, 0].tolist() == shades

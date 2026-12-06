@@ -81,15 +81,32 @@ def embed_items(
     iterator: Iterator[Item] = (item for item in items if item[0] not in done)
     unsaved = 0
 
+    prepare = getattr(encoder, "prepare", None)  # an ImageEncoder's, done ahead too
+
+    def next_batch(pool) -> tuple[list[Item], list[tuple[Item, Image.Image]], object]:
+        batch = list(islice(iterator, batch_size))
+        images = pool.map(_decode, [source for _, source, _, _ in batch])
+        kept = [(item, im) for item, im in zip(batch, images, strict=True) if im is not None]
+        prepared = prepare([im for _, im in kept]) if prepare is not None and kept else None
+        return batch, kept, prepared
+
     with (
         ThreadPoolExecutor(workers) as pool,
+        ThreadPoolExecutor(1) as ahead,
         tqdm(total=total, initial=len(done), unit="img", desc=out_path.stem) as bar,
     ):
-        while batch := list(islice(iterator, batch_size)):
-            images = list(pool.map(_decode, [source for _, source, _, _ in batch]))
-            kept = [(item, im) for item, im in zip(batch, images, strict=True) if im is not None]
+        # The next batch is read, decoded and resized while this one is embedded: on a GPU,
+        # they took turns, and StreetCLIP ran 36 photos a second where the GPU alone did 47.
+        coming = ahead.submit(next_batch, pool)
+        while (got := coming.result())[0]:
+            batch, kept, prepared = got
+            coming = ahead.submit(next_batch, pool)
             if kept:
-                chunks.append(encoder.encode([im for _, im in kept]).numpy().astype(np.float16))
+                if prepared is not None:
+                    embeds = encoder.encode_prepared(prepared)
+                else:
+                    embeds = encoder.encode([im for _, im in kept])
+                chunks.append(embeds.numpy().astype(np.float16))
                 for (image_id, _, lat, lon), _ in kept:
                     ids.append(image_id)
                     lats.append(lat)

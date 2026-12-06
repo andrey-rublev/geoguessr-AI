@@ -72,3 +72,22 @@ def test_in_batches_needs_no_padding_for_a_full_batch():
 def test_square_crops_add_tiles_across_a_wide_view():
     crops = square_crops(Image.new("RGB", (1600, 900)))
     assert [c.size for c in crops] == [(1600, 900), (900, 900), (900, 900)]
+
+
+def _encoder_on(device):
+    encoder = backbone.ImageEncoder.__new__(backbone.ImageEncoder)
+    encoder.device = backbone.torch.device(device)
+    return encoder
+
+
+def test_the_image_model_runs_in_half_precision_on_an_nvidia_gpu():
+    with _encoder_on("cuda")._precision():
+        assert backbone.torch.is_autocast_enabled("cuda")
+        assert backbone.torch.get_autocast_dtype("cuda") == backbone.torch.float16
+
+
+def test_the_image_model_runs_as_it_is_elsewhere():
+    for device in ("cpu", "xpu", "mps"):
+        with _encoder_on(device)._precision():
+            assert not backbone.torch.is_autocast_enabled("cuda")
+            assert not backbone.torch.is_autocast_enabled("cpu")

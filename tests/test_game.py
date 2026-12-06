@@ -164,7 +164,7 @@ class FakeGuessMap:
 
     def __init__(self, screen, controls, region, hover, **settings):
         self.controls, self.region, self.guesses, self.scale = controls, region, [], 1.5
-        self.early = []
+        self.early, self.unread = [], None
 
     def place(self, lat, lon, tries=2, quick=False):
         if quick:
@@ -1286,3 +1286,48 @@ def test_presses_continue_every_round_unless_asked_to_reload(tmp_path, monkeypat
 
     assert "reload" not in controls.keys
     assert controls.clicks.count(LAYOUT.continue_button) == 3
+
+
+def _map_lost_in(bot, rounds):
+    """Have ``bot``'s map unreadable in the ``rounds`` given, counted from 1."""
+    place, tries = bot.guess_map.place, []
+
+    def place_or_not(lat, lon, **how):
+        tries.append(1)
+        if len(tries) in rounds:
+            bot.guess_map.unread = Image.new("RGB", (30, 20))
+            raise MapNotFound("Couldn't read the map: only 0% of the map looks like water")
+        return place(lat, lon, **how)
+
+    bot.guess_map.place = place_or_not
+
+
+def test_on_its_own_screen_starts_a_new_game_after_a_lost_map_and_plays_on(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started = _start_page(monkeypatch)
+    settings = BotSettings(rounds=5, views=4, debug_dir=tmp_path, fresh_page_every=50)
+    bot = OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls())
+    _map_lost_in(bot, {2})
+
+    bot.play()
+
+    out = capsys.readouterr().out
+    assert "lost this round: Couldn't read the map" in out and "Round 5" in out
+    assert "Stopped" not in out and len(started) == 1
+    assert list(tmp_path.glob("*/round_02/map_unread.png"))
+
+
+def test_stops_when_the_map_is_lost_round_after_round(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started = _start_page(monkeypatch)
+    settings = BotSettings(rounds=8, views=4, debug_dir=tmp_path, fresh_page_every=50)
+    bot = OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls())
+    _map_lost_in(bot, {2, 3, 4})
+
+    bot.play()
+
+    out = capsys.readouterr().out
+    assert "Stopped: Couldn't read the map" in out and "Round 5" not in out
+    assert len(started) == 2  # after rounds 2 and 3, not the third lost running

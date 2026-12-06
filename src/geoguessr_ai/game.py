@@ -63,6 +63,9 @@ once had taken 17 GB between them by round 480, which left Ubuntu none, and it s
 reload gives that back, and costs a few seconds."""
 FRESH_PAGE_WAIT = 6.0
 """How long the page takes to load afresh, before looking for World on its start page."""
+LOST_IN_A_ROW = 3
+"""On a screen or in a browser of the bot's own, a round lost to the map not reading, or Continue
+not showing, starts a new game, and the bot plays on; so many such rounds running stop it."""
 NEW_GAME_WAIT = 40.0
 """How long the game started after loading the page afresh may take to show its Guess button: about
 25 s on the bot's own screen."""
@@ -354,8 +357,16 @@ class OpenGuessrBot:
             if s.party:
                 self._play_party(run_dir)
             else:
+                lost = 0
                 for number in range(1, rounds + 1):
-                    self.play_round(number, run_dir)
+                    try:
+                        self.play_round(number, run_dir)
+                        lost = 0
+                    except (ContinueBlocked, MapNotFound) as why:
+                        lost += 1
+                        if not s.fresh_page_every or lost >= LOST_IN_A_ROW or number == rounds:
+                            raise
+                        self._start_again(why, run_dir, number)
         except StopRequested:
             print("Stopped by user.")
         except self.controls.failsafe:
@@ -513,6 +524,16 @@ class OpenGuessrBot:
         raise ContinueBlocked(
             "after loading the page afresh, a new game didn't start where the last one was"
         )
+
+    def _start_again(self, why: Exception, run_dir: Path | None, number: int) -> None:
+        """After a round lost to ``why``, start a new game, from the page loaded afresh, keeping
+        a picture of the map, if that was what couldn't be read."""
+        print(f"  lost this round: {why}")
+        if isinstance(why, MapNotFound) and self.guess_map.unread is not None and run_dir:
+            path = run_dir / f"round_{number:02d}" / "map_unread.png"
+            _try_saving(_save_picture, self.guess_map.unread, path)
+        print("  starting a new game, to play on")
+        self._fresh_page()
 
     def _read_words(self):
         """What reads the buttons' words on screen: Latin letters alone, loaded when first asked."""

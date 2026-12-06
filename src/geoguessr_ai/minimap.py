@@ -71,6 +71,8 @@ class GuessMap:
         self.expand_wait = expand_wait
         self.zoom_wait = zoom_wait
         self.dry_run = dry_run
+        self.unread: Image.Image | None = None
+        """What showed of the map when it last couldn't be read, to look at afterwards."""
         self.scale: float | None = None
         """How big markers are drawn relative to 100% browser scale, once a pin has been seen."""
 
@@ -126,6 +128,7 @@ class GuessMap:
             self._zoom(self.region.center, -MAX_ZOOM_OUTS)
             image, projection, problem = self._locate()
         if projection is None:
+            self.unread = image
             raise MapNotFound(f"Couldn't read the map: {problem}. Check map_region in layout.json.")
         return image, projection
 

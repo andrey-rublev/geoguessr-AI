@@ -221,6 +221,18 @@ def cmd_train_details(args: argparse.Namespace) -> None:
     learn_details(args.model, args.runs, folder, encoder, pace)
 
 
+def cmd_pack_rounds(args: argparse.Namespace) -> None:
+    from .model.pack import pack_rounds
+
+    if not pack_rounds(args.runs, args.out):
+        raise SystemExit(f"No rounds saved in {args.runs} to pack.")
+    print(
+        f"Copy {args.out} to the other computer and unzip each file into its runs folder, as "
+        f"PowerShell does with: Get-ChildItem {args.out / '*.zip'} | "
+        "ForEach-Object { Expand-Archive $_ runs -Force }"
+    )
+
+
 def cmd_train(args: argparse.Namespace) -> None:
     """Train on the photos and on every round saved with its answer: a first model, or a new
     one that replaces the current one only if it scores better on held-out rounds. With
@@ -890,6 +902,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--embeddings", type=Path, default=DEFAULT_EMBEDDINGS)
     add_device(p)
     add_threads(p)
+
+    p = add(
+        "pack-rounds",
+        cmd_pack_rounds,
+        "Pack your saved rounds into zip files, to train on them on another computer.",
+        "Only what training reads: each round's record and views, about half of runs. Each zip "
+        "stays under 4 GB; unzip them into the other computer's runs folder.",
+    )
+    p.add_argument(
+        "--runs", type=Path, default=DEFAULT_RUNS, help="where play and friends save rounds"
+    )
+    p.add_argument(
+        "--out", type=Path, default=Path("packed-rounds"), help="where to put the zip files"
+    )
 
     p = add(
         "calibrate",

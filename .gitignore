@@ -10,6 +10,7 @@ __pycache__/
 data/
 models/
 runs/
+packed-rounds/
 layout.json
 layout-continue.png
 calibration_preview.png

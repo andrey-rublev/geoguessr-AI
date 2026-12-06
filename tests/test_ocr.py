@@ -62,3 +62,58 @@ def test_text_running_up_or_down_the_picture_is_steep():
     across = np.float32([[0, 0], [100, 10], [100, 40], [0, 30]])
     up = np.float32([[0, 100], [10, 0], [40, 0], [30, 100]])
     assert not _steep(across) and _steep(up) and _steep(up[[1, 2, 3, 0]])
+
+
+class InvalidProtobuf(RuntimeError):
+    """Named as ONNX Runtime's own, raised loading a garbled model file."""
+
+
+def test_loads_its_models_again_if_one_was_left_half_written(monkeypatch):
+    tries = []
+
+    def engine(**_):
+        tries.append(1)
+        if len(tries) == 1:
+            raise InvalidProtobuf("Load model from ch_PP-OCRv5_det_mobile.onnx failed")
+        raise DownloadFileException("stop here: loaded again")
+
+    monkeypatch.setattr(rapidocr, "RapidOCR", engine)
+
+    with pytest.raises(ConnectionError):
+        SignReader(models=["latin"])
+    assert len(tries) == 2
+
+
+def _hold_the_models(held, done):
+    from geoguessr_ai.ocr import _models_lock
+
+    with _models_lock():
+        held.set()
+        done.wait(10)
+
+
+def test_one_process_at_a_time_loads_the_models():
+    import multiprocessing
+
+    from geoguessr_ai.ocr import _models_lock
+
+    held, done = multiprocessing.Event(), multiprocessing.Event()
+    other = multiprocessing.Process(target=_hold_the_models, args=(held, done))
+    other.start()
+    try:
+        assert held.wait(30)
+        import threading
+
+        got = threading.Event()
+
+        def take():
+            with _models_lock():
+                got.set()
+
+        threading.Thread(target=take, daemon=True).start()
+        assert not got.wait(1.5)  # the other holds it
+        done.set()
+        assert got.wait(15)
+    finally:
+        done.set()
+        other.join(15)

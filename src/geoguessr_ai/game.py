@@ -62,7 +62,10 @@ place of pressing Continue. Over a long game Chrome holds on to more and more: t
 once had taken 17 GB between them by round 480, which left Ubuntu none, and it shut down. A
 reload gives that back, and costs a few seconds."""
 FRESH_PAGE_WAIT = 6.0
-"""How long the page takes to load afresh, before the next round's own wait for Street View."""
+"""How long the page takes to load afresh, before looking for World on its start page."""
+NEW_GAME_WAIT = 40.0
+"""How long the game started after loading the page afresh may take to show its Guess button: about
+25 s on the bot's own screen."""
 CAMERA_TRIES = 3
 """Times per game to try measuring Street View's camera (see :mod:`.camera`)."""
 CAMERA_DRAG = 0.35
@@ -485,18 +488,37 @@ class OpenGuessrBot:
                 if folder is not None:
                     _try_saving(self._save_reading, folder, reading)
             if not s.party:
-                if s.fresh_page_every and number % s.fresh_page_every == 0:
+                if s.fresh_page_every and number % s.fresh_page_every == 0 < s.rounds - number:
                     self._fresh_page()
                 else:
                     self._press_continue(folder)
         return placement
 
     def _fresh_page(self) -> None:
-        """Load the page afresh, which starts a round of its own, freeing what the browser
-        has gathered over the game so far."""
+        """Load the page afresh, freeing what the browser has gathered over the game so far, and
+        start a Singleplayer game again from the start page it comes back to."""
+        from .join import start_solo
+
         print("  loading the page afresh, to free the memory the browser has gathered")
         self.controls.reload()
         self.controls.sleep(FRESH_PAGE_WAIT)
+        words = self._read_words()
+        if start_solo(self.screen, self.controls, words):
+            waited = 0.0
+            while waited < NEW_GAME_WAIT:
+                self.controls.sleep(1.0)
+                waited += 1.0
+                if still_there(self.screen, words, self.layout):
+                    return
+        raise ContinueBlocked(
+            "after loading the page afresh, a new game didn't start where the last one was"
+        )
+
+    def _read_words(self):
+        """What reads the buttons' words on screen: Latin letters alone, loaded when first asked."""
+        if self._words is None:
+            self._words = SignReader(models=["latin"], threads=2).words
+        return self._words
 
     def _early_pin(self, look: Look) -> Placement | None:
         """In a room, a pin from what the first look shows, placed quickly and without zooming
@@ -1099,11 +1121,10 @@ class OpenGuessrBot:
         page = self.layout.page or self.screen.virtual_desktop()
         row = Region(page.left, guess.y - 3 * HALF_HEIGHT, page.width, 6 * HALF_HEIGHT)
         end = Region(row.left + row.width // 2, row.top, row.width - row.width // 2, row.height)
-        if self._words is None:
-            self._words = SignReader(models=["latin"], threads=2).words
+        words = self._read_words()
         for part in itertools.cycle((row, end)):
             seen = self.screen.grab(part)
-            button = find_continue(self._words(seen), Point(part.left, part.top))
+            button = find_continue(words(seen), Point(part.left, part.top))
             if button is not None:
                 break
             if waited >= self.settings.continue_timeout:

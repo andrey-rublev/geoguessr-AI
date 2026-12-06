@@ -1226,16 +1226,55 @@ def test_two_games_begun_in_the_same_second_are_saved_apart(tmp_path):
     assert first.is_dir() and second.is_dir()
 
 
-def test_loads_the_page_afresh_every_so_often_in_place_of_continue(tmp_path, monkeypatch, capsys):
+def _start_page(monkeypatch, game_shows_after=3):
+    """The page loaded afresh: OpenGuessr's start page, where World starts a game that shows its
+    Guess button some looks later. Each start is listed in what it gives back."""
+    from geoguessr_ai import join
+
+    started, looks = [], []
+
+    def start_solo(screen, controls, read_words):
+        started.append(1)
+        looks.clear()
+        return True
+
+    def still_there(screen, read_words, layout):
+        looks.append(1)
+        return len(looks) >= game_shows_after
+
+    monkeypatch.setattr(join, "start_solo", start_solo)
+    monkeypatch.setattr(game_module, "still_there", still_there)
+    monkeypatch.setattr(OpenGuessrBot, "_read_words", lambda self: lambda image: [])
+    return started
+
+
+def test_loads_the_page_afresh_every_so_often_and_starts_a_game_again(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started = _start_page(monkeypatch)
     controls = FakeControls()
     settings = BotSettings(rounds=5, views=4, debug_dir=tmp_path, fresh_page_every=2)
 
     OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), controls).play()
 
     assert controls.keys.count("reload") == 2  # after rounds 2 and 4
+    assert len(started) == 2  # a game started again from the start page, each time
     assert controls.clicks.count(LAYOUT.continue_button) == 3
-    assert capsys.readouterr().out.count("loading the page afresh") == 2
+    out = capsys.readouterr().out
+    assert out.count("loading the page afresh") == 2 and "Round 5" in out
+
+
+def test_stops_if_no_game_shows_after_loading_the_page_afresh(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    _start_page(monkeypatch, game_shows_after=10**6)
+    settings = BotSettings(rounds=5, views=4, debug_dir=tmp_path, fresh_page_every=2)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
+
+    out = capsys.readouterr().out
+    assert "Stopped: after loading the page afresh, a new game didn't start" in out
+    assert "Round 3" not in out
 
 
 def test_presses_continue_every_round_unless_asked_to_reload(tmp_path, monkeypatch):

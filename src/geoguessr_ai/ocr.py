@@ -8,10 +8,13 @@ Runtime), which downloads its models, about 100 MB, the first time.
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -141,6 +144,40 @@ def _steep(corners: np.ndarray) -> bool:
     return abs(along[1]) > abs(along[0])
 
 
+@contextmanager
+def _models_lock() -> Iterator[None]:
+    """Hold RapidOCR's model folder for this process alone while it loads, and maybe downloads,
+    its models. Bots started together on a new computer otherwise download the same file at once,
+    each writing over the other, and leave it garbled."""
+    import rapidocr
+
+    folder = Path(rapidocr.__file__).parent / "models"
+    folder.mkdir(exist_ok=True)
+    with open(folder / ".download.lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)  # it locks bytes from where the file stands
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)  # gives up after 10 s
+                    break
+                except OSError:
+                    continue
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 class SignReader:
     def __init__(
         self, models: Sequence[str] | None = None, min_score: float = 0.8, threads: int = -1
@@ -172,7 +209,15 @@ class SignReader:
             )
 
         try:
-            engines = {model: engine(model) for model in models}
+            with _models_lock():
+                try:
+                    engines = {model: engine(model) for model in models}
+                except Exception as error:  # noqa: BLE001 - ONNX Runtime's, of a kind only it can import
+                    if type(error).__name__ != "InvalidProtobuf":
+                        raise
+                    # A model file left half written, as by a download cut off. RapidOCR checks
+                    # each file against its checksum, so it fetches that one again.
+                    engines = {model: engine(model) for model in models}
         except (DownloadFileException, OSError) as error:  # it fetches them the first time
             raise ConnectionError("Couldn't download the sign reader.") from error
         self._detect = engines[models[0]].text_det

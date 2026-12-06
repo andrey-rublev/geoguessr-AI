@@ -66,6 +66,14 @@ FRESH_PAGE_WAIT = 6.0
 LOST_IN_A_ROW = 3
 """On a screen or in a browser of the bot's own, a round lost to the map not reading, or Continue
 not showing, starts a new game, and the bot plays on; so many such rounds running stop it."""
+CRASHED_IN_A_ROW = 5
+"""Rounds lost to the browser's graphics crashing, which leaves Street View black and the map
+unopened until the page loads afresh, don't count toward :data:`LOST_IN_A_ROW`: with three bots
+in WSL at once, Chrome's GPU process died every few minutes, and each page drew again once
+loaded afresh. So many such rounds running stop the bot all the same."""
+BLACK_SHARE = 0.9
+"""A view at least this share of it near black has lost its graphics: a crashed Chrome leaves
+Street View black but for its white arrows, which :func:`_is_blank` takes for contrast."""
 NEW_GAME_WAIT = 40.0
 """How long the game started after loading the page afresh may take to show its Guess button: about
 25 s on the bot's own screen."""
@@ -357,15 +365,24 @@ class OpenGuessrBot:
             if s.party:
                 self._play_party(run_dir)
             else:
-                lost = 0
+                lost = crashed = 0
                 for number in range(1, rounds + 1):
                     try:
                         self.play_round(number, run_dir)
-                        lost = 0
+                        lost = crashed = 0
                     except (ContinueBlocked, MapNotFound) as why:
-                        lost += 1
-                        if not s.fresh_page_every or lost >= LOST_IN_A_ROW or number == rounds:
-                            raise
+                        if isinstance(why, MapNotFound) and self._graphics_crashed():
+                            crashed += 1
+                            why = MapNotFound(f"the browser's graphics crashed ({why})")
+                        else:
+                            lost += 1
+                        if (
+                            not s.fresh_page_every
+                            or lost >= LOST_IN_A_ROW
+                            or crashed >= CRASHED_IN_A_ROW
+                            or number == rounds
+                        ):
+                            raise why from None
                         self._start_again(why, run_dir, number)
         except StopRequested:
             print("Stopped by user.")
@@ -392,6 +409,8 @@ class OpenGuessrBot:
         self.controls.sleep(
             min(s.round_load_wait, SPEED_LOAD_WAIT) if s.speed else s.round_load_wait
         )
+        if s.fresh_page_every and not s.party and not s.dry_run:
+            self._make_sure_of_a_game()
         self._start_clock()
 
         look = self.look_around()
@@ -508,11 +527,16 @@ class OpenGuessrBot:
     def _fresh_page(self) -> None:
         """Load the page afresh, freeing what the browser has gathered over the game so far, and
         start a Singleplayer game again from the start page it comes back to."""
-        from .join import start_solo
-
         print("  loading the page afresh, to free the memory the browser has gathered")
         self.controls.reload()
         self.controls.sleep(FRESH_PAGE_WAIT)
+        self._new_game()
+
+    def _new_game(self) -> None:
+        """Start a Singleplayer game from OpenGuessr's start page, and wait for it to show where
+        the last one was."""
+        from .join import start_solo
+
         words = self._read_words()
         if start_solo(self.screen, self.controls, words):
             waited = 0.0
@@ -522,8 +546,25 @@ class OpenGuessrBot:
                 if still_there(self.screen, words, self.layout):
                     return
         raise ContinueBlocked(
-            "after loading the page afresh, a new game didn't start where the last one was"
+            "from OpenGuessr's start page, a new game didn't start where the last one was"
         )
+
+    def _make_sure_of_a_game(self) -> None:
+        """On a screen of the bot's own, start a game if OpenGuessr's start page shows in place of
+        one, rather than lose the round looking at it: the page goes back there when its graphics
+        crash just after loading afresh."""
+        if still_there(self.screen, self._read_words(), self.layout):
+            return
+        print("  no game shows, as when the page goes back to its start: starting one")
+        self._new_game()
+
+    def _graphics_crashed(self) -> bool:
+        """Whether Street View has gone black, as when Chrome's GPU process dies under it."""
+        try:
+            view = self.screen.grab(self.layout.view)
+        except Exception:  # noqa: BLE001 - no picture, no telling: count it as lost
+            return False
+        return _went_black(view)
 
     def _start_again(self, why: Exception, run_dir: Path | None, number: int) -> None:
         """After a round lost to ``why``, start a new game, from the page loaded afresh, keeping
@@ -1329,6 +1370,11 @@ def _is_red(patch: Image.Image) -> bool:
     rgb = np.asarray(patch.convert("RGB")).astype(np.int16)
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     return float(((r > 170) & (g < 90) & (b < 90)).mean()) > RED_SHARE
+
+
+def _went_black(view: Image.Image) -> bool:
+    """A view all but black: Street View has lost its graphics (see :data:`BLACK_SHARE`)."""
+    return float((np.asarray(view.convert("L")) < 16).mean()) >= BLACK_SHARE
 
 
 def _is_blank(image: Image.Image) -> bool:

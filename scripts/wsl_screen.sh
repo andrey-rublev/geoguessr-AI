@@ -90,9 +90,16 @@ pids+=($!)
 
 # A plain Chrome, as you'd run it, but muted, should this Ubuntu have what it takes to reach your
 # speakers. Street View needs WebGL: on the GPU, through Windows' Direct3D, where WSL can reach
-# one, or else on the CPU, more slowly.
-graphics=(--enable-unsafe-swiftshader)
-if [ -e /dev/dxg ] && [ -e /usr/lib/x86_64-linux-gnu/dri/d3d12_dri.so ]; then
+# one, or else on the CPU, more slowly. One Chrome at a time on the GPU: with two or three, their
+# GPU processes died every few minutes, as one started or out of the blue, leaving Street View
+# black and the map shut until the page loaded afresh. The others draw on the CPU. Screens started
+# together take turns, so that only one of them finds the GPU free.
+exec 9>"/tmp/geoguessr-chrome.lock"
+flock 9
+graphics=(--enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader)
+if [ -e /dev/dxg ] && [ -e /usr/lib/x86_64-linux-gnu/dri/d3d12_dri.so ] &&
+    ! pgrep -f -- "--user-data-dir=$HOME/\.geoguessr-chrome.* --use-angle=gl( |$)" >/dev/null; then
+    graphics=(--enable-unsafe-swiftshader)
     export GALLIUM_DRIVER=d3d12
     # Only Street View on it: there, the rest of the page came out with stray triangles.
     graphics+=(--ignore-gpu-blocklist --use-gl=angle --use-angle=gl --disable-gpu-rasterization)
@@ -102,9 +109,11 @@ url=https://openguessr.com/multiplayer
 [ "${1:-}" = play ] && url=https://openguessr.com/
 google-chrome --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check \
     --disable-search-engine-choice-screen \
-    --start-maximized --mute-audio "${graphics[@]}" "$url" >/dev/null 2>&1 &
+    --start-maximized --mute-audio "${graphics[@]}" "$url" >/dev/null 2>&1 9>&- &
 pids+=($!)
 unset GALLIUM_DRIVER
+for _ in $(seq 100); do pgrep -f -- "--user-data-dir=$PROFILE( |$)" >/dev/null && break; sleep 0.1; done
+exec 9>&-
 
 # Only this computer can see the screen: both listen on localhost alone.
 x11vnc -display "$SCREEN" -localhost -rfbport "$VNC_PORT" -forever -shared -nopw -quiet \

@@ -1228,19 +1228,20 @@ def test_two_games_begun_in_the_same_second_are_saved_apart(tmp_path):
 
 def _start_page(monkeypatch, game_shows_after=3):
     """The page loaded afresh: OpenGuessr's start page, where World starts a game that shows its
-    Guess button some looks later. Each start is listed in what it gives back."""
+    Guess button some looks later. Until then, a game shows. Each start is listed in what it
+    gives back."""
     from geoguessr_ai import join
 
-    started, looks = [], []
+    started, looks = [], [game_shows_after]  # looks since the last start
 
     def start_solo(screen, controls, read_words):
         started.append(1)
-        looks.clear()
+        looks[0] = 0
         return True
 
     def still_there(screen, read_words, layout):
-        looks.append(1)
-        return len(looks) >= game_shows_after
+        looks[0] += 1
+        return looks[0] >= game_shows_after
 
     monkeypatch.setattr(join, "start_solo", start_solo)
     monkeypatch.setattr(game_module, "still_there", still_there)
@@ -1273,7 +1274,7 @@ def test_stops_if_no_game_shows_after_loading_the_page_afresh(tmp_path, monkeypa
     OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
 
     out = capsys.readouterr().out
-    assert "Stopped: after loading the page afresh, a new game didn't start" in out
+    assert "Stopped: from OpenGuessr's start page, a new game didn't start" in out
     assert "Round 3" not in out
 
 
@@ -1331,3 +1332,107 @@ def test_stops_when_the_map_is_lost_round_after_round(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert "Stopped: Couldn't read the map" in out and "Round 5" not in out
     assert len(started) == 2  # after rounds 2 and 3, not the third lost running
+
+
+def _graphics_crash_in(bot, rounds, lost=()):
+    """Have ``bot``'s map unreadable in the ``rounds`` given, as Chrome's GPU process dying
+    leaves it: Street View black but for its arrows, and the map never opening; and in the
+    ``lost`` rounds, unreadable with Street View drawn."""
+    place, tries = bot.guess_map.place, []
+
+    def crash(lat, lon, **how):
+        tries.append(1)
+        if len(tries) in {*rounds, *lost}:
+            bot.guess_map.unread = Image.new("RGB", (30, 20))
+            if len(tries) in rounds:
+                bot.screen.blank_grabs = 1  # the view, looked at to tell why
+            raise MapNotFound("Couldn't read the map: only 0% of the map looks like water")
+        return place(lat, lon, **how)
+
+    bot.guess_map.place = crash
+
+
+def test_rounds_lost_to_the_graphics_crashing_dont_stop_the_bot(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started = _start_page(monkeypatch)
+    settings = BotSettings(rounds=6, views=4, debug_dir=tmp_path, fresh_page_every=50)
+    bot = OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls())
+    _graphics_crash_in(bot, {2, 3, 4})  # as many running as stop it when the map just won't read
+
+    bot.play()
+
+    out = capsys.readouterr().out
+    assert out.count("lost this round: the browser's graphics crashed") == 3
+    assert "Stopped" not in out and "Round 6" in out and len(started) == 3
+
+
+def test_stops_when_the_graphics_crash_round_after_round(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started = _start_page(monkeypatch)
+    settings = BotSettings(rounds=9, views=4, debug_dir=tmp_path, fresh_page_every=50)
+    bot = OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls())
+    crashes = range(2, 2 + game_module.CRASHED_IN_A_ROW)
+    _graphics_crash_in(bot, set(crashes))
+
+    bot.play()
+
+    out = capsys.readouterr().out
+    assert "Stopped: the browser's graphics crashed (Couldn't read the map" in out
+    assert f"Round {crashes[-1] + 1}" not in out
+    assert len(started) == game_module.CRASHED_IN_A_ROW - 1
+
+
+def test_a_crash_between_lost_maps_doesnt_make_them_three_running(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    _start_page(monkeypatch)
+    settings = BotSettings(rounds=6, views=4, debug_dir=tmp_path, fresh_page_every=50)
+    bot = OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls())
+    _graphics_crash_in(bot, {4, 5}, lost={2, 3})
+
+    bot.play()
+
+    out = capsys.readouterr().out
+    assert out.count("lost this round: Couldn't read the map") == 2
+    assert out.count("lost this round: the browser's graphics crashed") == 2
+    assert "Stopped" not in out and "Round 6" in out
+
+
+def test_starts_a_game_when_the_start_page_shows_as_a_round_begins(tmp_path, monkeypatch, capsys):
+    from geoguessr_ai import join
+
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    started, looks = [], []
+    monkeypatch.setattr(join, "start_solo", lambda *a: started.append(1) or True)
+    monkeypatch.setattr(game_module, "still_there", lambda *a: looks.append(1) or len(looks) != 3)
+    monkeypatch.setattr(OpenGuessrBot, "_read_words", lambda self: lambda image: [])
+    controls = FakeControls()
+    settings = BotSettings(rounds=4, views=4, debug_dir=tmp_path, fresh_page_every=50)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), controls).play()
+
+    out = capsys.readouterr().out
+    assert out.count("no game shows") == 1 and len(started) == 1  # as round 3 began
+    assert "lost this round" not in out and "reload" not in controls.keys
+    assert controls.clicks.count(LAYOUT.continue_button) == 4
+
+
+def test_doesnt_look_for_a_game_each_round_where_the_bot_shares_the_screen(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    looked = []
+    monkeypatch.setattr(game_module, "still_there", lambda *a: looked.append(1) or False)
+    settings = BotSettings(rounds=2, views=4, debug_dir=tmp_path)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
+
+    assert not looked
+
+
+def test_a_view_black_but_for_its_arrows_has_lost_its_graphics():
+    view = np.zeros((650, 1304, 3), np.uint8)
+    view[300:330, 120:200] = 255  # Street View's white arrows, drawn over the dead canvas
+    crashed = Image.fromarray(view)
+    rng = np.random.default_rng(0)
+    real = Image.fromarray(rng.integers(0, 256, (650, 1304, 3)).astype(np.uint8))
+
+    assert game_module._went_black(crashed) and not game_module._is_blank(crashed)
+    assert not game_module._went_black(real)

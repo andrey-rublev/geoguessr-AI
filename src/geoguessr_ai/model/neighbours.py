@@ -17,6 +17,9 @@ lost points in 11% of them. Every setting tried added 10 to 12 on average.
 
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -62,12 +65,7 @@ class Neighbours:
     @classmethod
     def build(cls, embeddings, lat, lon, cells: GeoCells) -> Neighbours:
         lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
-        # Filed in chunks: every reference against every cell at once is gigabytes.
-        found = [
-            cells.assign(lat[i : i + 20_000], lon[i : i + 20_000])
-            for i in range(0, len(lat), 20_000)
-        ]
-        return cls(np.asarray(embeddings), lat, lon, np.concatenate(found))
+        return cls(np.asarray(embeddings), lat, lon, cells.assign(lat, lon))
 
     def vote(self, query: np.ndarray, n_cells: int) -> np.ndarray:
         """A weight for each of ``n_cells`` cells: the share of the :data:`VOTERS` references most
@@ -102,33 +100,117 @@ class Neighbours:
 
 def load_neighbours(folder: Path, backbone: str, cells: GeoCells) -> Neighbours | None:
     """The photos and rounds embedded in ``folder`` with ``backbone``, as references on ``cells``:
-    each round once, its crops averaged. None when there are none."""
+    each round once, its crops averaged. None when there are none.
+
+    The first time, they're gathered into one file in :data:`REFERENCES` (see
+    :func:`_gather`), and read from there as Windows pages them in: bots playing side by side
+    share the one copy. Each held all 98 OpenStreetView-5M shards, 7.5 GB, as its own."""
     from .train import resolve_embedding_files
 
-    embeddings, lats, lons = [], [], []
+    folder = Path(folder)
     try:
         photos = resolve_embedding_files([folder])
     except FileNotFoundError:
         photos = []
-    for path in photos:
-        with np.load(path) as saved:
-            if str(saved["backbone"]) == backbone:  # kept 16-bit: 250,000 photos are 400 MB
-                embeddings.append(saved["embeddings"])
-                lats.append(saved["lat"]), lons.append(saved["lon"])
-    rounds_path = Path(folder) / ROUNDS_FILE
-    if rounds_path.exists():
-        rounds = RoundEmbeddings.load(rounds_path)
-        if rounds.backbone == backbone and len(rounds):
-            ids, first, which = np.unique(rounds.groups, return_index=True, return_inverse=True)
-            mean = np.zeros((len(ids), rounds.embeddings.shape[1]), np.float32)
-            np.add.at(mean, which, rounds.embeddings)
-            embeddings.append(mean / np.linalg.norm(mean, axis=1, keepdims=True))
-            lats.append(rounds.lat[first]), lons.append(rounds.lon[first])
-    if not embeddings:
+    sources = [p for p in photos if _seen_through(p, backbone)]
+    rounds_path = folder / ROUNDS_FILE
+    if rounds_path.exists() and _seen_through(rounds_path, backbone):
+        sources.append(rounds_path)
+    if not sources:
         return None
-    return Neighbours.build(
-        np.concatenate([e.astype(np.float16) for e in embeddings]),
-        np.concatenate(lats),
-        np.concatenate(lons),
-        cells,
-    )
+    key = hashlib.sha1(backbone.encode())
+    for source in sources:
+        stat = source.stat()
+        key.update(f"{source.name} {stat.st_size} {stat.st_mtime_ns}\n".encode())
+    kept = folder / REFERENCES / key.hexdigest()[:16]
+    if not kept.exists():
+        print("Gathering the look-alike photos into one file, once: a minute or so...")
+        _gather(sources, kept)
+    with np.load(kept / "places.npz") as places:
+        lat, lon = places["lat"].astype(np.float64), places["lon"].astype(np.float64)
+    if not len(lat):
+        return None
+    # Copy-on-write, which torch can take as it is, though nothing writes to it.
+    embeddings = np.load(kept / "embeddings.npy", mmap_mode="c")
+    return Neighbours(embeddings, lat, lon, _cells_of(kept, lat, lon, cells))
+
+
+REFERENCES = "references"
+"""The folder, beside the embeddings, that the references are gathered into."""
+
+
+def _seen_through(path: Path, backbone: str) -> bool:
+    with np.load(path) as saved:
+        return str(saved["backbone"]) == backbone
+
+
+def _gather(sources: list[Path], kept: Path) -> None:
+    """The photos' embeddings, and each round's crops' averaged, unpacked into one ``.npy`` file in
+    ``kept``, a shard at a time, and where each was taken into another. Written beside it and then
+    moved into place, so that a bot never reads half of them, nor two gather into one."""
+    from .train import saved_shape
+
+    photos, rounds_path = sources, None
+    if sources[-1].name == ROUNDS_FILE:
+        photos, rounds_path = sources[:-1], sources[-1]
+    means, round_lat, round_lon = _round_means(rounds_path)
+    sizes = [saved_shape(p, "embeddings") for p in photos]
+    dim = sizes[0][1] if sizes else means.shape[1]
+    partial = kept.with_name(f"{kept.name}.{os.getpid()}.partial")
+    partial.mkdir(parents=True, exist_ok=True)
+    total = sum(n for n, _ in sizes) + len(means)
+    if total:
+        out = np.lib.format.open_memmap(
+            partial / "embeddings.npy", mode="w+", dtype=np.float16, shape=(total, dim)
+        )
+    else:  # nothing to map
+        out = np.zeros((0, dim), np.float16)
+    lats, lons, at = [], [], 0
+    for path, (n, _) in zip(photos, sizes, strict=True):
+        with np.load(path) as saved:  # kept 16-bit: 250,000 photos are 400 MB
+            out[at : at + n] = saved["embeddings"]
+            lats.append(saved["lat"]), lons.append(saved["lon"])
+        at += n
+    if len(means):
+        out[at:] = means
+    if total:
+        out.flush()
+    del out
+    lat = np.concatenate([*lats, round_lat]).astype(np.float32)
+    lon = np.concatenate([*lons, round_lon]).astype(np.float32)
+    np.savez(partial / "places.npz", lat=lat, lon=lon)
+    try:
+        os.replace(partial, kept)
+    except OSError:  # another bot gathered them first
+        shutil.rmtree(partial, ignore_errors=True)
+    for old in kept.parent.iterdir():  # others gathered before, unless a bot still reads them
+        if old.name != kept.name and ".partial" not in old.name:
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def _round_means(path: Path | None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each round's crops' embeddings averaged, and where it was."""
+    if path is None:
+        return np.zeros((0, 0), np.float32), np.zeros(0), np.zeros(0)
+    rounds = RoundEmbeddings.load(path)
+    ids, first, which = np.unique(rounds.groups, return_index=True, return_inverse=True)
+    mean = np.zeros((len(ids), rounds.embeddings.shape[1]), np.float32)
+    np.add.at(mean, which, rounds.embeddings)
+    mean /= np.linalg.norm(mean, axis=1, keepdims=True)
+    return mean, rounds.lat[first], rounds.lon[first]
+
+
+def _cells_of(kept: Path, lat: np.ndarray, lon: np.ndarray, cells: GeoCells) -> np.ndarray:
+    """The cell each reference lies in, worked out once for each set of cells: for millions of
+    references that takes most of a minute."""
+    path = kept / f"cells-{hashlib.sha1(cells.centroids.tobytes()).hexdigest()[:16]}.npy"
+    if path.exists():
+        return np.load(path)
+    found = cells.assign(lat, lon)
+    partial = path.with_name(f"{path.stem}.{os.getpid()}.partial.npy")
+    np.save(partial, found)
+    try:
+        os.replace(partial, path)
+    except OSError:
+        partial.unlink(missing_ok=True)
+    return found

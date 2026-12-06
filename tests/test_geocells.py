@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from geoguessr_ai.geo import haversine_km
+from geoguessr_ai.model import geocells
 from geoguessr_ai.model.geocells import GeoCells, debias
 
 
@@ -84,3 +85,15 @@ def test_expected_points_count_every_cell_in_openguessr_points():
     # is there, a guess in Paris off by the distance between them.
     apart = haversine_km(*PARIS, *BRUSSELS)
     assert expected == pytest.approx(2500.0 + 2500.0 * 0.999**apart)
+
+
+def test_places_are_filed_into_cells_a_chunk_at_a_time_as_all_at_once(monkeypatch):
+    rng = np.random.default_rng(3)
+    cells = GeoCells(np.stack([rng.uniform(-80, 80, 40), rng.uniform(-180, 180, 40)], axis=1))
+    lat, lon = rng.uniform(-90, 90, 101), rng.uniform(-180, 180, 101)
+    whole = cells.assign(lat, lon)
+    monkeypatch.setattr(geocells, "ASSIGN_CHUNK", 7)
+    assert np.array_equal(cells.assign(lat, lon), whole)
+    assert np.array_equal(whole, np.argmin(cells.distances_km(lat, lon), axis=1))
+    assert cells.assign(lat[5], lon[5]) == whole[5]
+    assert len(cells.assign(lat[:0], lon[:0])) == 0

@@ -175,6 +175,17 @@ def test_load_embeddings_rejects_mixed_backbones(tmp_path):
         load_embeddings(resolve_embedding_files([str(tmp_path / "*.npz")]))
 
 
+def test_photos_load_in_half_precision_in_the_files_order(tmp_path):
+    write_synthetic_embeddings(tmp_path / "a.npz", n=30, seed=1)
+    write_synthetic_embeddings(tmp_path / "b.npz", n=50, seed=2)
+    x, lat, lon, backbone = load_embeddings([tmp_path / "a.npz", tmp_path / "b.npz"])
+    saved = [np.load(tmp_path / name) for name in ("a.npz", "b.npz")]
+    assert x.dtype == np.float16 and backbone == "fake/backbone"
+    assert np.array_equal(x, np.concatenate([s["embeddings"] for s in saved]))
+    assert np.allclose(lat, np.concatenate([s["lat"] for s in saved]))
+    assert np.allclose(lon, np.concatenate([s["lon"] for s in saved]))
+
+
 def write_synthetic_rounds(path, city, n_rounds=20, crops=4, dim=32, backbone="fake/backbone"):
     """Round crops near ``city`` that share an embedding direction the photos never use."""
     rng = np.random.default_rng(5)

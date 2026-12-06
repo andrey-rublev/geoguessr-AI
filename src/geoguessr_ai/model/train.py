@@ -88,19 +88,39 @@ def resolve_embedding_files(patterns: Sequence[str | Path]) -> list[Path]:
     return sorted(files)
 
 
+def saved_shape(path: Path, name: str) -> tuple[int, ...]:
+    """The shape of the array ``name`` in the ``.npz`` file at ``path``, read from its header
+    alone: reading the array itself would unpack all of it."""
+    with np.load(path) as data, data.zip.open(f"{name}.npy") as file:
+        major, _ = np.lib.format.read_magic(file)
+        if major == 1:
+            return np.lib.format.read_array_header_1_0(file)[0]
+        return np.lib.format.read_array_header_2_0(file)[0]
+
+
 def load_embeddings(files: Sequence[Path]) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
-    xs, lats, lons, backbones = [], [], [], set()
+    """The photos' embeddings, in half precision as they're saved, and where each was taken.
+
+    Kept that way, and filled in one array, all 98 OpenStreetView-5M shards take 7.5 GB: in full
+    precision, joined from a list, they'd have needed 30 GB at once."""
+    sizes, backbones = [], set()
     for f in files:
         with np.load(f) as data:
             if "groups" in data.files:
                 raise ValueError(f"{f} holds OpenGuessr rounds; pass it with --rounds instead")
-            xs.append(data["embeddings"].astype(np.float32))
-            lats.append(data["lat"].astype(np.float64))
-            lons.append(data["lon"].astype(np.float64))
             backbones.add(str(data["backbone"]))
+        sizes.append(saved_shape(f, "embeddings"))
     if len(backbones) != 1:
         raise ValueError(f"Embedding files come from different backbones: {sorted(backbones)}")
-    return np.concatenate(xs), np.concatenate(lats), np.concatenate(lons), backbones.pop()
+    x = np.empty((sum(n for n, _ in sizes), sizes[0][1]), np.float16)
+    lats, lons, at = [], [], 0
+    for f, (n, _) in zip(files, sizes, strict=True):
+        with np.load(f) as data:
+            x[at : at + n] = data["embeddings"]
+            lats.append(data["lat"].astype(np.float64))
+            lons.append(data["lon"].astype(np.float64))
+        at += n
+    return x, np.concatenate(lats), np.concatenate(lons), backbones.pop()
 
 
 def summarize(distances_km: np.ndarray) -> dict[str, float]:
@@ -183,7 +203,8 @@ def evaluate(
     head.eval()
     guesses = []
     for i in range(0, len(x), 4096):
-        log_probs = torch.log_softmax(head(torch.from_numpy(x[i : i + 4096]).to(device)), dim=1)
+        xb = torch.from_numpy(x[i : i + 4096]).to(device).float()
+        log_probs = torch.log_softmax(head(xb), dim=1)
         for probs in debias(log_probs.cpu().numpy(), log_prior, prior_strength):
             guesses.append(cells.best_guess(probs)[:2])
             pace()
@@ -287,7 +308,10 @@ def train(
         opt, max_lr=cfg.lr, total_steps=cfg.epochs * steps_per_epoch, pct_start=0.1
     )
 
-    x_tr = torch.from_numpy(x[tr])
+    # Batches are picked from all the photos in place: a copy of the training ones would take
+    # as much memory again.
+    x_all, tr_rows = torch.from_numpy(x), torch.from_numpy(tr)
+    x_val = x[val]
     xyz_tr = torch.from_numpy(to_unit_vectors(lat[tr], lon[tr])).float()
     if n_real:
         x_real = torch.from_numpy(real.embeddings)
@@ -309,7 +333,7 @@ def train(
         total_loss, seen = 0.0, 0
         for i in range(0, len(tr), n_photos):
             idx = perm[i : i + n_photos]
-            xb, xyz = x_tr[idx], xyz_tr[idx]
+            xb, xyz = x_all[tr_rows[idx]].float(), xyz_tr[idx]
             if n_real:
                 pick = torch.randint(len(real), (n_real,))
                 xb, xyz = torch.cat([xb, x_real[pick]]), torch.cat([xyz, xyz_real[pick]])
@@ -327,7 +351,7 @@ def train(
             pace()
 
         metrics = evaluate(
-            head, cells, x[val], lat[val], lon[val], dev, log_prior=log_prior, pace=pace
+            head, cells, x_val, lat[val], lon[val], dev, log_prior=log_prior, pace=pace
         )
         log(
             f"epoch {epoch:>3}/{cfg.epochs}  loss {total_loss / seen:.3f}  "

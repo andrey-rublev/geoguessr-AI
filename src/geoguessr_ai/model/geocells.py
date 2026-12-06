@@ -33,6 +33,8 @@ ESTIMATE_SHARPNESS = 1.25
 raised to this power first. On 1,052 held-out rounds the estimate came to 3,031 OpenGuessr points
 against 3,096 really scored, and within about 300 at every level of confidence; unsharpened it
 said 2,723, and counting only the likeliest cells, as before, 2,300."""
+ASSIGN_CHUNK = 20_000
+"""Locations filed into cells at a time: 20,000 against 4,096 cells is 650 MB."""
 
 
 def debias(
@@ -87,8 +89,16 @@ class GeoCells:
         return to_unit_vectors(self.centroids[:, 0], self.centroids[:, 1])
 
     def assign(self, lat, lon) -> np.ndarray:
-        """Index of the nearest cell for each location."""
-        return np.argmax(to_unit_vectors(lat, lon) @ self.unit_vectors.T, axis=-1)
+        """Index of the nearest cell for each location: :data:`ASSIGN_CHUNK` at a time, as every
+        location against every cell at once, for millions of photos, is a hundred gigabytes."""
+        xyz, centres = to_unit_vectors(lat, lon), self.unit_vectors.T
+        if xyz.ndim == 1:
+            return np.argmax(xyz @ centres, axis=-1)
+        found = [
+            np.argmax(xyz[i : i + ASSIGN_CHUNK] @ centres, axis=-1)
+            for i in range(0, len(xyz), ASSIGN_CHUNK)
+        ]
+        return np.concatenate(found) if found else np.zeros(0, np.int64)
 
     def distances_km(self, lat, lon) -> np.ndarray:
         """(N, K) great-circle distances from each location to each cell centre."""

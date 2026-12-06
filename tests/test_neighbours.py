@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from geoguessr_ai.geo import haversine_km
+from geoguessr_ai.model import neighbours
 from geoguessr_ai.model.geocells import GeoCells
 from geoguessr_ai.model.neighbours import (
     VOTE_FLOOR,
@@ -94,3 +95,54 @@ def test_votes_from_16_bit_references():
         LOOKS[:2].astype(np.float16), [NANTES[0], TOKYO[0]], [NANTES[1], TOKYO[1]], CELLS
     )
     assert np.argmax(refs.vote(LOOKS[0], n_cells=2)) == 0
+
+
+def _photos(path, places, looks):
+    np.savez(
+        path,
+        ids=np.array([str(i) for i in range(len(places))]),
+        lat=np.array([p[0] for p in places], np.float32),
+        lon=np.array([p[1] for p in places], np.float32),
+        embeddings=np.asarray(looks, np.float16),
+        backbone=np.array("fake/backbone"),
+    )
+
+
+def test_references_are_gathered_once_and_shared_from_one_file(tmp_path, monkeypatch):
+    _photos(tmp_path / "osv5m-train-00.npz", [NANTES], LOOKS[:1])
+    _photos(tmp_path / "osv5m-train-01.npz", [TOKYO], LOOKS[1:2])
+    first = load_neighbours(tmp_path, "fake/backbone", CELLS)
+
+    def gather_again(*_):
+        raise AssertionError("gathered again")
+
+    monkeypatch.setattr(neighbours, "_gather", gather_again)
+    again = load_neighbours(tmp_path, "fake/backbone", CELLS)
+
+    assert isinstance(again.embeddings, np.memmap)
+    assert np.array_equal(again.embeddings, first.embeddings)
+    assert np.array_equal(again.cell, CELLS.assign([NANTES[0], TOKYO[0]], [NANTES[1], TOKYO[1]]))
+    assert np.argmax(again.vote(LOOKS[1], n_cells=len(CELLS))) == again.cell[1]
+
+
+def test_references_are_gathered_again_with_a_new_shard_and_the_old_let_go(tmp_path):
+    _photos(tmp_path / "osv5m-train-00.npz", [NANTES], LOOKS[:1])
+    assert len(load_neighbours(tmp_path, "fake/backbone", CELLS)) == 1
+    _photos(tmp_path / "osv5m-train-01.npz", [TOKYO], LOOKS[1:2])
+
+    refs = load_neighbours(tmp_path, "fake/backbone", CELLS)
+
+    assert len(refs) == 2
+    del refs  # Windows can't remove a file still mapped
+    load_neighbours(tmp_path, "fake/backbone", CELLS)
+    assert len(list((tmp_path / neighbours.REFERENCES).iterdir())) == 1
+
+
+def test_references_are_filed_into_each_models_cells(tmp_path):
+    _photos(tmp_path / "osv5m-train-00.npz", [NANTES, TOKYO], LOOKS[:2])
+    load_neighbours(tmp_path, "fake/backbone", CELLS)
+    other = GeoCells(CELLS.centroids[::-1].copy())
+
+    refs = load_neighbours(tmp_path, "fake/backbone", other)
+
+    assert np.array_equal(refs.cell, other.assign([NANTES[0], TOKYO[0]], [NANTES[1], TOKYO[1]]))

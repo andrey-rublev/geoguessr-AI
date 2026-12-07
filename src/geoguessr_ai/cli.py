@@ -333,19 +333,25 @@ def _keep_the_better(
     test_rounds: Path | None,
     current_rounds: Path | None = None,
 ) -> None:
-    """Pair the retrained model with the newest of the current one's, since models trained
-    apart make different mistakes, and switch to the pair unless it scores worse on the
-    held-out rounds in ``test_rounds``. A model that sees through another image model can't be
-    paired: it stands alone, against the current model on ``current_rounds``, the same rounds
-    as its own image model sees them."""
+    """Switch to whichever of the retrained model, alone or paired with the newest of the current
+    one's, scores best on the held-out rounds in ``test_rounds``, unless the current one scores
+    better still. Models trained apart make different mistakes, but a much better one can lose
+    by the pairing: one trained on all 98 shards scored 4,210 a round alone, 4,166 paired with one
+    trained on 10. With no rounds to tell, the pair. A model that sees through another image model
+    can't be paired: it stands alone, against the current model on ``current_rounds``, the same
+    rounds as its own image model sees them."""
     import shutil
 
     from .model.evaluate import evaluate_rounds
     from .model.head import Checkpoint, Ensemble
 
     current = Ensemble.load(args.model)
+    candidates = {"alone": retrained}
     if Checkpoint.load(retrained).backbone == current.backbone:
-        Ensemble([Checkpoint.load(retrained), current.members[0]]).save(retrained)
+        paired = retrained.with_name(f"{retrained.stem}-paired.pt")
+        Ensemble([Checkpoint.load(retrained), current.members[0]]).save(paired)
+        candidates = {"paired with the last": paired, **candidates}
+    chosen = next(iter(candidates))  # the pair, if there is one
     if test_rounds is not None:
         options = {
             "device": args.device,
@@ -353,17 +359,26 @@ def _keep_the_better(
             "game_prior_strength": args.game_prior_strength,
             "coverage_strength": args.coverage_strength,
         }
-        before_on = current_rounds or test_rounds
-        before = evaluate_rounds(args.model, before_on, **options)[0]["mean_score"]
-        after = evaluate_rounds(retrained, test_rounds, **options)[0]["mean_score"]
-        print(f"Mean score on held-out rounds: {before:,.0f} before retraining, {after:,.0f} after")
-        if after < before:
+        before = evaluate_rounds(args.model, current_rounds or test_rounds, **options)[0]
+        scores = {
+            how: evaluate_rounds(path, test_rounds, **options)[0]["mean_score"]
+            for how, path in candidates.items()
+        }
+        print(f"Mean score on held-out rounds: {before['mean_score']:,.0f} before retraining")
+        for how, score in scores.items():
+            print(f"  {score:,.0f} retrained, {how}")
+        chosen = max(scores, key=scores.get)
+        if scores[chosen] < before["mean_score"]:
+            if "paired with the last" in candidates:
+                candidates["paired with the last"].unlink()
             print(f"Keeping {args.model}. The retrained model is saved as {retrained}")
             return
     backup = args.model.with_name(f"{args.model.stem}-previous.pt")
     shutil.copy2(args.model, backup)
-    retrained.replace(args.model)
-    print(f"Now using the retrained model. The previous one is saved as {backup}")
+    candidates[chosen].replace(args.model)
+    for path in candidates.values():
+        path.unlink(missing_ok=True)
+    print(f"Now using the retrained model, {chosen}. The previous one is saved as {backup}")
 
 
 def cmd_predict(args: argparse.Namespace) -> None:

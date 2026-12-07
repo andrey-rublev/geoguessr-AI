@@ -348,9 +348,16 @@ def threads():
     torch.set_num_threads(before)
 
 
-@pytest.mark.parametrize("retrained_score,switched", [(2100.0, True), (1900.0, False)])
-def test_train_switches_to_the_retrained_model_with_the_last_unless_they_score_worse(
-    tmp_path, monkeypatch, threads, retrained_score, switched
+@pytest.mark.parametrize(
+    "alone,paired,now",
+    [
+        (2050.0, 2100.0, [2.0, 1.0]),  # the pair scores best
+        (2200.0, 2100.0, [2.0]),  # the new one alone, as when it's far better than the last
+        (1900.0, 1950.0, [1.0]),  # neither beats the current one
+    ],
+)
+def test_train_switches_to_the_best_of_the_retrained_model_alone_or_with_the_last(
+    tmp_path, monkeypatch, threads, alone, paired, now
 ):
     model = tmp_path / "geoguessr.pt"
     trained(1.0).save(model)
@@ -370,7 +377,11 @@ def test_train_switches_to_the_retrained_model_with_the_last_unless_they_score_w
         "train",
         lambda files, out, cfg, rounds_path, device, rest, max_temp: trained(2.0).save(out),
     )
-    scores = {model: 2000.0, retrained: retrained_score}
+    scores = {
+        model: 2000.0,
+        retrained: alone,
+        tmp_path / "geoguessr-retrained-paired.pt": paired,
+    }
     monkeypatch.setattr(
         evaluate, "evaluate_rounds", lambda path, *a, **kw: ({"mean_score": scores[path]}, [])
     )
@@ -380,9 +391,13 @@ def test_train_switches_to_the_retrained_model_with_the_last_unless_they_score_w
     def when(path):
         return [member.metrics["trained"] for member in Ensemble.load(path).members]
 
-    assert when(model) == ([2.0, 1.0] if switched else [1.0])  # the new one with the last
-    if switched:
+    assert when(model) == now
+    assert not (tmp_path / "geoguessr-retrained-paired.pt").exists()
+    if now == [1.0]:
+        assert when(retrained) == [2.0]  # kept, to look at
+    else:
         assert when(tmp_path / "geoguessr-previous.pt") == [1.0]
+        assert not retrained.exists()
 
 
 def test_locate_map_command(tmp_path, capsys):

@@ -55,7 +55,9 @@ class FakeResultScreen:
     """A result map at any zoom, drawn from the land mask, with our pin and the answer's flag,
     and in a multiplayer room the pins of ``others``."""
 
-    def __init__(self, projection, pin=MADRID, flag=LISBON, show_flag=True, others=(), drawn_off=(0, 0)):
+    def __init__(
+        self, projection, pin=MADRID, flag=LISBON, show_flag=True, others=(), drawn_off=(0, 0)
+    ):
         self.projection, self.pin, self.flag, self.show_flag = projection, pin, flag, show_flag
         self.others, self.drawn_off = others, drawn_off
 

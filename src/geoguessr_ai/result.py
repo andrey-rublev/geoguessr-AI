@@ -705,7 +705,9 @@ class ResultReader:
             now = (a[0] + marker.x / grow, a[1] + marker.y / grow)
             allowed = (ZOOM_IN_AGREE + 4 * self.scale) * g / grow
             if math.dist(now, at) > allowed:
-                why = f"moved {math.dist(now, at):.2f} px at notch {len(mice)}, against {allowed:.2f}"
+                why = (
+                    f"moved {math.dist(now, at):.2f} px at notch {len(mice)}, against {allowed:.2f}"
+                )
                 break
             at, levels = now, levels + self._step
             mouse = (round(marker.x), round(marker.y))

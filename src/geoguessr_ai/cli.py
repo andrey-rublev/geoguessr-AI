@@ -161,7 +161,7 @@ def cmd_fetch_model(args: argparse.Namespace) -> None:
 
 def cmd_embed(args: argparse.Namespace) -> None:
     from .model.backbone import ImageEncoder
-    from .model.embed import embed_folder, embed_osv5m_shard
+    from .model.embed import embed_folder, embed_osv5m_shard, embed_streetview500k
     from .model.rounds import ROUNDS_FILE, embed_rounds
 
     if args.images and not args.labels:
@@ -177,6 +177,16 @@ def cmd_embed(args: argparse.Namespace) -> None:
             f"{len(data.round_ids):,} rounds saved to {out_dir / ROUNDS_FILE}: "
             f"{len(train.round_ids):,} for training, {len(test.round_ids):,} held out for testing"
         )
+        return
+    if args.streetview500k:
+        done = embed_streetview500k(
+            encoder,
+            args.streetview500k,
+            out_dir,
+            rest=args.rest,
+            max_temp=args.max_temp,
+        )
+        print(f"{len(done)} files of World StreetView 500k embedded into {out_dir}")
         return
     if args.images:
         out_path = out_dir / f"folder-{args.images.name}.npz"
@@ -966,6 +976,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="embed at most this many images per shard")
     p.add_argument("--images", type=Path, help="embed your own image folder instead of OSV-5M")
     p.add_argument("--labels", type=Path, help="CSV with filename,latitude,longitude")
+    p.add_argument(
+        "--streetview500k",
+        type=Path,
+        nargs="?",
+        const=Path("data") / "streetview500k",
+        help="embed World StreetView 500k's Google Street View photos instead, downloaded to this"
+        " folder (default data/streetview500k); training takes them up with the other photos",
+    )
     p.add_argument(
         "--rounds",
         type=Path,

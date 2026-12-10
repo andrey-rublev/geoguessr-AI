@@ -39,9 +39,10 @@ class TrainConfig:
     """Validation holds out whole map blocks this size (~50 km), not random photos."""
     real_fraction: float = 0.15
     """Share of each batch taken from your own OpenGuessr rounds."""
-    max_real_repeats: float = 10.0
+    max_real_repeats: float = 20.0
     """Each round crop is seen at most about this often per epoch, so a few rounds can't
-    dominate: with few rounds, their share of the batch drops below ``real_fraction``."""
+    dominate: with few rounds, their share of the batch drops below ``real_fraction``. At 10,
+    15,800 rounds beside 6.8 million photos would have had 232 of each 1,024 at a share of 0.3."""
     rounds_test_fraction: float = DEFAULT_TEST_FRACTION
     seed: int = 0
 

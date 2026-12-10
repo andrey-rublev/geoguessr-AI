@@ -94,4 +94,4 @@ Bug reports, results from your computer and pull requests are welcome. See [CONT
 
 The code is [MIT](LICENSE). The model it downloads sees through StreetCLIP, which is CC BY-NC 4.0, so the model is for non-commercial use only.
 
-Data: OpenStreetView-5M (CC-BY-SA 4.0), GeoNames (CC BY 4.0), Natural Earth, `global-land-mask`. Models: StreetCLIP (CC BY-NC 4.0), OpenAI CLIP, RapidOCR with PaddleOCR (Apache 2.0), run with OpenVINO (Apache 2.0).
+Data: OpenStreetView-5M (CC-BY-SA 4.0), World StreetView 500k (CC BY-NC 4.0; `geoguessr-ai embed --streetview500k` embeds it once downloaded), GeoNames (CC BY 4.0), Natural Earth, `global-land-mask`. Models: StreetCLIP (CC BY-NC 4.0), OpenAI CLIP, RapidOCR with PaddleOCR (Apache 2.0), run with OpenVINO (Apache 2.0).

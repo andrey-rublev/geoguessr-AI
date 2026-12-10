@@ -191,6 +191,77 @@ def embed_osv5m_shard(
     return out_path
 
 
+STREETVIEW500K = "streetview500k"
+"""World StreetView 500k (huggingface.co/datasets/josefbednar/world-streetview-500k): about
+500,000 places in Google Street View, as the game shows, each looked at four ways, 512 pixels
+square, with where it was. CC BY-NC 4.0. Mixed into the photos, it took the model from 4,276 to
+4,371 a round on 6,649 held-out rounds, and the look-alike vote from 4,275 to 4,395 beside them."""
+
+
+def streetview500k_embedding_path(out_dir: Path, parquet: Path) -> Path:
+    """Where a parquet file of World StreetView 500k is embedded to: among the photos, so that
+    training and the look-alike photos take it up with them."""
+    return Path(out_dir) / f"sv500k-{Path(parquet).stem}.npz"
+
+
+def streetview500k_items(parquet: Path) -> Iterator[Item]:
+    """Each photo in a parquet file of World StreetView 500k, a row group at a time: a file is
+    500 MB of JPEGs."""
+    import pyarrow.parquet as pq
+
+    columns = ["image_id", "image", "latitude", "longitude"]
+    file = pq.ParquetFile(parquet)
+    for group in range(file.metadata.num_row_groups):
+        table = file.read_row_group(group, columns=columns)
+        images = table.column("image").combine_chunks().field("bytes").to_pylist()
+        yield from zip(
+            table.column("image_id").to_pylist(),
+            images,
+            table.column("latitude").to_pylist(),
+            table.column("longitude").to_pylist(),
+            strict=True,
+        )
+
+
+def embed_streetview500k(
+    encoder: ImageEncoder,
+    root: Path,
+    out_dir: Path,
+    *,
+    batch_size: int = 128,
+    rest: float = 0.0,
+    max_temp: float | None = None,
+) -> list[Path]:
+    """Embed each parquet file of World StreetView 500k under ``root`` not embedded yet. All 394
+    took 12 hours on an RTX 3060, 46 photos a second."""
+    import pyarrow.parquet as pq
+
+    files = sorted(Path(root).rglob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(
+            f"No parquet files under {root}. Download World StreetView 500k there first:\n"
+            "  hf download josefbednar/world-streetview-500k --repo-type dataset"
+            f" --local-dir {root}"
+        )
+    done = []
+    for i, parquet in enumerate(files, start=1):
+        out_path = streetview500k_embedding_path(out_dir, parquet)
+        if not out_path.exists():
+            print(f"[{i}/{len(files)}] {parquet.name}")
+            embed_items(
+                encoder,
+                streetview500k_items(parquet),
+                out_path,
+                total=pq.ParquetFile(parquet).metadata.num_rows,
+                batch_size=batch_size,
+                workers=6,
+                rest=rest,
+                max_temp=max_temp,
+            )
+        done.append(out_path)
+    return done
+
+
 def embed_folder(
     encoder: ImageEncoder,
     folder: Path,

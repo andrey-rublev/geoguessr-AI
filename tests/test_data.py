@@ -145,3 +145,72 @@ def test_embedding_prepares_each_batch_ahead_and_keeps_them_in_order(tmp_path):
     with np.load(out) as saved:
         assert saved["ids"].tolist() == [f"photo{i}" for i in range(len(shades))]
         assert saved["embeddings"][:, 0].tolist() == shades
+
+
+def write_streetview500k(path, places):
+    """A parquet file laid out as World StreetView 500k's: a photo a row, four to a place."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    rows = [
+        {
+            "image_id": f"{pano}_{heading}",
+            "panoid": pano,
+            "image": {"bytes": jpeg_bytes(), "path": f"{pano}_{heading}.jpg"},
+            "country_code": "OM",
+            "date": "2024-04",
+            "latitude": lat,
+            "longitude": lon,
+            "elevation": 79.0,
+        }
+        for pano, lat, lon in places
+        for heading in range(4)
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=3)
+
+
+def test_streetview500k_is_embedded_among_the_photos_a_file_at_a_time(tmp_path):
+    import numpy as np
+    import torch
+
+    from geoguessr_ai.model.embed import embed_streetview500k
+    from geoguessr_ai.model.train import resolve_embedding_files
+
+    class Encoder:
+        name = "fake"
+
+        def __init__(self):
+            self.seen = 0
+
+        def encode(self, images):
+            self.seen += len(images)
+            return torch.ones(len(images), 4)
+
+    root = tmp_path / "streetview500k"
+    write_streetview500k(root / "data" / "train-00000-of-00002.parquet", [("a", 23.5, 58.2)])
+    write_streetview500k(root / "data" / "train-00001-of-00002.parquet", [("b", -9.4, -59.1)])
+    out = tmp_path / "embeddings"
+
+    encoder = Encoder()
+    done = embed_streetview500k(encoder, root, out, batch_size=3)
+
+    assert [p.name for p in done] == [
+        "sv500k-train-00000-of-00002.npz",
+        "sv500k-train-00001-of-00002.npz",
+    ]
+    with np.load(done[0]) as saved:
+        assert saved["ids"].tolist() == ["a_0", "a_1", "a_2", "a_3"]
+        assert saved["lat"].tolist() == pytest.approx([23.5] * 4)
+        assert saved["embeddings"].shape == (4, 4)
+    assert resolve_embedding_files([out]) == done  # trained on with the other photos
+    again = Encoder()
+    embed_streetview500k(again, root, out)
+    assert again.seen == 0  # each file once
+
+
+def test_no_streetview500k_says_where_to_download_it(tmp_path):
+    from geoguessr_ai.model.embed import embed_streetview500k
+
+    with pytest.raises(FileNotFoundError, match="hf download josefbednar/world-streetview-500k"):
+        embed_streetview500k(object(), tmp_path, tmp_path / "out")

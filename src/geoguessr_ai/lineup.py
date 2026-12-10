@@ -46,7 +46,8 @@ LINEUP = (
     Brain(
         "zeus",
         "Zeus",
-        "The strongest: Hermes, trained on twice the photos and every round played since.",
+        "The strongest: trained on 4.9 million photos, 2 million from Google Street View,"
+        " and every round played since.",
         "zeus.pt",
         IMAGE_MODEL,
     ),

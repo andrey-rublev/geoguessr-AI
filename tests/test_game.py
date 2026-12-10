@@ -1436,3 +1436,37 @@ def test_a_view_black_but_for_its_arrows_has_lost_its_graphics():
 
     assert game_module._went_black(crashed) and not game_module._is_blank(crashed)
     assert not game_module._went_black(real)
+
+
+def test_what_the_bot_says_is_kept_in_its_runs_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    settings = BotSettings(rounds=2, views=4, debug_dir=tmp_path)
+
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
+
+    log = next(tmp_path.glob("*/bot.log")).read_text(encoding="utf-8")
+    shown = capsys.readouterr().out
+    assert log.startswith("Started ") and log.rstrip().splitlines()[-1].startswith("Ended ")
+    assert "Stop any time with" in log and "Stop any time with" in shown  # still shown too
+
+
+def test_a_crash_is_kept_in_the_log_with_its_traceback(tmp_path, monkeypatch):
+    def boom(*_):
+        raise RuntimeError("something new went wrong")
+
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    monkeypatch.setattr(OpenGuessrBot, "play_round", boom)
+    settings = BotSettings(rounds=1, views=4, debug_dir=tmp_path)
+
+    with pytest.raises(RuntimeError):
+        OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
+
+    log = next(tmp_path.glob("*/bot.log")).read_text(encoding="utf-8")
+    assert "Traceback" in log and "something new went wrong" in log
+
+
+def test_no_log_without_a_runs_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_module, "ResultReader", FakeReader)
+    settings = BotSettings(rounds=1, views=4, debug_dir=None)
+    OpenGuessrBot(LAYOUT, FakePredictor(), settings, FakeScreen(), FakeControls()).play()
+    assert not list(tmp_path.rglob("bot.log"))

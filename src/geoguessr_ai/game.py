@@ -351,6 +351,11 @@ class OpenGuessrBot:
         run_dir = None
         if s.debug_dir is not None:
             run_dir = _new_folder(Path(s.debug_dir), datetime.now().strftime("%Y%m%d-%H%M%S"))
+        with _kept_in(run_dir):
+            self._play(run_dir)
+
+    def _play(self, run_dir: Path | None) -> None:
+        s = self.settings
         rounds = 1 if s.dry_run else s.rounds
         if s.dry_run:
             print("Dry run: one round, no clicks. The mouse still hovers, drags and zooms.")
@@ -1348,6 +1353,68 @@ def _shows_sun(view: Image.Image) -> bool:
 def _compass_point(degrees: float) -> str:
     points = ("north", "north-east", "east", "south-east", "south", "south-west", "west")
     return (*points, "north-west")[round(degrees / 45) % 8]
+
+
+LOG_NAME = "bot.log"
+"""What the bot says during a game, kept in its run's folder: the desktop app only shows it."""
+
+
+class _Both:
+    """Writes to the console and to a log file, and goes on if the log can't be written to."""
+
+    def __init__(self, console, log) -> None:
+        self.console, self.log = console, log
+
+    def write(self, text: str) -> int:
+        try:
+            self.log.write(text)
+        except (OSError, ValueError):
+            pass
+        return self.console.write(text)
+
+    def flush(self) -> None:
+        try:
+            self.log.flush()
+        except (OSError, ValueError):
+            pass
+        self.console.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.console, name)
+
+
+@contextmanager
+def _kept_in(run_dir: Path | None):
+    """Copy all the bot prints into ``run_dir``'s :data:`LOG_NAME`, with the time it started and
+    stopped, and the traceback if it crashed, so why a bot stopped can be read afterwards."""
+    import sys
+
+    if run_dir is None:
+        yield
+        return
+    try:
+        log = open(run_dir / LOG_NAME, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        yield
+        return
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Both(out, log), _Both(err, log)
+    print(f"Started {datetime.now():%Y-%m-%d %H:%M:%S}", file=log)
+    try:
+        yield
+    except BaseException:
+        try:
+            log.write(traceback.format_exc())
+        except (OSError, ValueError):
+            pass
+        raise
+    finally:
+        sys.stdout, sys.stderr = out, err
+        try:
+            print(f"Ended {datetime.now():%Y-%m-%d %H:%M:%S}", file=log)
+            log.close()
+        except (OSError, ValueError):
+            pass
 
 
 def _new_folder(parent: Path, name: str) -> Path:

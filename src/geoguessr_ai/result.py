@@ -39,7 +39,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .config import Layout, Region
+from .config import Layout, Point, Region
 from .geo import EARTH_RADIUS_KM, haversine_km, inverse_mercator, mercator_xy
 from .knowledge.places import place_key
 from .knowledge.towns import towns
@@ -204,6 +204,21 @@ PIN_RED, PIN_PIXELS = 0.8, 150
 for whether the map still shows, which finding the markers takes too long for between notches."""
 RED_STILL = 0.002
 """How little the map's redness may change between looks for its pins to have stopped moving."""
+ZOOM_INS = 4
+"""Zoom levels to zoom in by, on our pin and then the flag, once the answer is read. The result
+map opens at the whole world, about 30 km a pixel, which every saved round's answer was measured
+at; 4 levels in, each pixel is about 2 km."""
+TELL_ZOOM_PX = 30.0
+"""How far off a marker the mouse goes for the first notch in, to tell how far a notch zooms."""
+ZOOM_STEP_SLACK = 0.3
+"""How far, in zoom levels, the first notch may be measured from a whole number of them."""
+MIN_SHIFT_RESPONSE = 0.2
+"""How sharply two views of the map must line up for how far it moved between them to count."""
+BACK_OUT_PX = 12.0
+"""How far, in marker sizes' pixels, the map may stand from where it was once zoomed back out."""
+ZOOM_IN_AGREE = 1.5
+"""In pixels of the view before, beside a marker's misplacement: how far a measurement one notch
+further in may move a marker. Each notch shrinks how far off the last one was as it zooms."""
 WHOLE_ZOOM_SLACK = 0.1
 """Halvings a first view may be off a whole zoom level before it is put on one. The markers'
 scale that the levels are reckoned from is measured to about 1% (1.243 for 1.25), or 0.01.
@@ -226,6 +241,8 @@ class Answer:
     """Wheel notches the map had been zoomed out by when the flag was measured."""
     rough: bool = False
     """Good enough to show, not to learn from: our pin couldn't be seen to measure from."""
+    zoom_ins: int = 0
+    """Wheel notches the map was zoomed in by, on the flag, to measure it more closely."""
 
 
 @dataclass
@@ -237,6 +254,10 @@ class Reading:
     """The result screen as it first appeared."""
     zoomed_out: list[Image.Image] = field(default_factory=list)
     """When there is no answer, the result screen after each notch it was zoomed out, to see why."""
+    closer: str = ""
+    """How measuring the answer again zoomed in went (see :meth:`ResultReader._closer`)."""
+    zoomed_in: list[Image.Image] = field(default_factory=list)
+    """When that fell short, the map after each notch it was zoomed in, to see why."""
 
 
 def result_region(layout: Layout) -> Region:
@@ -320,6 +341,19 @@ def find_scale(red: np.ndarray) -> float | None:
     _, coarse = best_of(np.geomspace(0.75, 3.0, 21))
     score, scale = best_of(np.round(coarse * np.linspace(0.96, 1.04, 5), 3))
     return scale if score >= MIN_SCORES["pin"] else None
+
+
+def map_shift(before: np.ndarray, after: np.ndarray) -> tuple[float, float] | None:
+    """How far the map has moved, in pixels, from ``before`` to ``after`` (both RGB views of it),
+    to a twentieth of one, by phase correlation; None if they don't look like the same map. The
+    top and bottom are left out, where the bar over the page and the advert don't move."""
+    h = before.shape[0]
+    rows = slice(round(h * 0.1), round(h * 0.8))
+    a = cv2.cvtColor(before[rows], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    b = cv2.cvtColor(after[rows], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    window = cv2.createHanningWindow(a.shape[::-1], cv2.CV_32F)
+    (dx, dy), response = cv2.phaseCorrelate(a, b, window)
+    return (float(dx), float(dy)) if response >= MIN_SHIFT_RESPONSE else None
 
 
 def map_by_towns(words: Sequence[Word], scale: float) -> MapProjection | None:
@@ -466,6 +500,7 @@ class ResultReader:
         settle_checks: int = 12,
         page: Region | None = None,
         read_words: Callable[[Image.Image], list[Word]] | None = None,
+        zoom_ins: int = ZOOM_INS,
     ) -> None:
         """``page``: where the game's page is, in a room, where an advert covers part of the map.
         ``read_words``: reads the towns a map names, to tell its zoom by them."""
@@ -475,8 +510,13 @@ class ResultReader:
         self.page = page
         self.read_words = read_words
         self.max_zoom_outs = max_zoom_outs
+        self.zoom_ins = zoom_ins
         self.settle_checks = settle_checks
         self.scale: float | None = None
+        self._notes: list[str] = []
+        self._views: list[Image.Image] = []
+        self._step = 1
+        self._back: np.ndarray | None = None
 
     def read(
         self,
@@ -540,10 +580,141 @@ class ResultReader:
                 reading.answer, reading.problem = self._answer(
                     levels, projection, placed_lat, placed_lon
                 )
+                if reading.answer is not None and not crowded:
+                    self._notes, self._views = [], []
+                    reading.answer = self._closer(
+                        reading.answer, projection, levels[-1], len(levels) - 1, abort
+                    )
+                    reading.closer = "; ".join(self._notes)
+                    if reading.answer.zoom_ins < self.zoom_ins:
+                        reading.zoomed_in = self._views
                 break
         if reading.answer is None:
             reading.zoomed_out = [Image.fromarray(level.rgb) for level in levels[1:]]
         return reading
+
+    def _closer(
+        self,
+        answer: Answer,
+        projection: MapProjection,
+        level: _Level,
+        zoom_outs: int,
+        abort: Callable[[], bool] | None,
+    ) -> Answer:
+        """The answer measured again, zoomed in :attr:`zoom_ins` wheel notches on our pin, then,
+        back out, on the flag: the flag's offset from our pin, so measured, is as many times
+        finer. Both have to be, as the answer is measured from the pin, whose place on the map is
+        only as good as a pixel too. The answer as it was is kept if either can't be, or the map
+        doesn't come back to as it was between the two."""
+        pin, flag = level.pin, level.flag
+        if self.zoom_ins <= 0:
+            return answer
+        if pin is None or flag is None or answer.zoom_outs != zoom_outs:
+            self._notes.append("measured further in already")
+            return answer  # where the markers would overlap here
+        if math.dist((pin.x, pin.y), (flag.x, flag.y)) < APART * self.scale:
+            self._notes.append("the pin and flag overlap")
+            return answer
+        on_pin = self._measured_closely(level.rgb, 0, (pin.x, pin.y), abort, back=True)
+        if on_pin is None:
+            return answer
+        # Zoomed back out, the map can stand a few pixels from where it was, which lining the
+        # two views up tells to a twentieth of one.
+        shift = map_shift(level.rgb, self._back)
+        if shift is None or math.hypot(*shift) > BACK_OUT_PX * self.scale:
+            self._notes.append("zoomed back out, the map was somewhere else")
+            return answer
+        start = (flag.x + shift[0], flag.y + shift[1])
+        on_flag = self._measured_closely(self._back, 1, start, abort, back=False)
+        if on_flag is None:
+            return answer
+        (px, py), pin_notches = on_pin
+        (fx, fy), flag_notches = on_flag
+        fx, fy = fx - shift[0], fy - shift[1]
+        # Put right by as much as the flag's offset from our pin was mismeasured: a recognised
+        # map's size can be a little out, which an offset of hundreds of pixels would feel.
+        dx = (fx - flag.x) - (px - pin.x)
+        dy = (fy - flag.y) - (py - pin.y)
+        mx, my = mercator_xy(answer.lat, answer.lon)
+        world = projection.world_px
+        a_lat, a_lon = inverse_mercator(mx + dx / world, min(max(my + dy / world, 0.0), 1.0))
+        levels = min(pin_notches, flag_notches)
+        lat, lon = float(a_lat), _wrap_lon(float(a_lon))
+        self._notes.append(f"moved {haversine_km(answer.lat, answer.lon, lat, lon):.1f} km")
+        return Answer(lat, lon, answer.zoom_outs, answer.rough, levels)
+
+    def _measured_closely(
+        self,
+        rgb: np.ndarray,
+        which: int,
+        start: tuple[float, float],
+        abort: Callable[[], bool] | None,
+        back: bool,
+    ) -> tuple[tuple[float, float], int] | None:
+        """Where a marker (0 our pin, 1 the flag) is on the map ``rgb`` shows, to a fraction of a
+        pixel, and how many zoom levels in it was measured at; None if it couldn't be.
+
+        A notch of the wheel zooms the map in about the mouse, by twice or four times as the
+        browser takes it, so the first notch measures that: the mouse is put :data:`TELL_ZOOM_PX`
+        off the marker, which it then stands that many times as far off. Each notch after is
+        with the mouse on the marker, which then stands off it by as many times as it was
+        mismeasured by, put right in the map as first seen, until it is :attr:`zoom_ins` zoom
+        levels in. Each measurement must agree with the one before (see :data:`ZOOM_IN_AGREE`).
+        With ``back``, the map is zoomed out again, notch by notch, the way it came."""
+        h, w = rgb.shape[:2]
+        name = ("pin", "flag")[which]
+        x, y = start
+        cx, cy = w / 2, h / 2
+        off = math.hypot(cx - x, cy - y)
+        if not (2 <= x < w - 2 and 2 <= y < h - 2) or off < 1:
+            self._notes.append(f"{name} 0 levels (off the map)")
+            return None
+        reach = TELL_ZOOM_PX * self.scale
+        mouse = (round(x + (cx - x) / off * reach), round(y + (cy - y) / off * reach))
+        # The map as first seen, from the one in view: first = a + view / grow.
+        a, grow, levels, at, why = (0.0, 0.0), 1.0, 0, (x, y), ""
+        mice: list[Point] = []
+        view = rgb
+        while levels < self.zoom_ins and len(mice) < self.zoom_ins:
+            if abort is not None and abort():
+                why = "time ran out"
+                break
+            point = Point(self.region.left + mouse[0], self.region.top + mouse[1])
+            self.controls.scroll(point, 1)
+            now_rgb = self._settled_grab()
+            self._views.append(Image.fromarray(now_rgb))
+            if np.abs(now_rgb.astype(np.int16) - view).mean() < 0.5:
+                why = f"notch {len(mice) + 1} wasn't taken"
+                break
+            mice.append(point)
+            view = now_rgb
+            marker = self._markers(view)[which]
+            if marker is None or not (2 <= marker.x < w - 2 and 2 <= marker.y < h - 2):
+                why = f"lost it at notch {len(mice)}"
+                break
+            if len(mice) == 1:  # how far the notch zoomed, by how far off the mouse it put it
+                times = math.dist((marker.x, marker.y), mouse) / math.dist(mouse, (x, y))
+                step = round(math.log2(times)) if times > 1 else 0
+                if step < 1 or abs(math.log2(times) - step) > ZOOM_STEP_SLACK:
+                    why = f"the first notch zoomed {times:.2f} times"
+                    break
+                self._step = step
+            g = 2.0**self._step
+            a = (a[0] + mouse[0] * (1 - 1 / g) / grow, a[1] + mouse[1] * (1 - 1 / g) / grow)
+            grow *= g
+            now = (a[0] + marker.x / grow, a[1] + marker.y / grow)
+            allowed = (ZOOM_IN_AGREE + 4 * self.scale) * g / grow
+            if math.dist(now, at) > allowed:
+                why = f"moved {math.dist(now, at):.2f} px at notch {len(mice)}, against {allowed:.2f}"
+                break
+            at, levels = now, levels + self._step
+            mouse = (round(marker.x), round(marker.y))
+        self._notes.append(f"{name} {levels} levels" + (f" ({why})" if why else ""))
+        if back:
+            for point in reversed(mice):
+                self.controls.scroll(point, -1)
+            self._back = self._settled_grab() if mice else rgb
+        return (at, levels) if levels else None
 
     def _answer_on_view(self, rgb: np.ndarray, lat: float, lon: float, zoom_outs: int = 0):
         """The answer from one view of a multiplayer result map, if it says enough: the flag's
@@ -882,8 +1053,12 @@ class ResultReader:
             if not all(2 <= m.x < w - 2 and 2 <= m.y < h - 2 for m in (pin, flag)):
                 continue
             # The flag's offset from our pin, at this level's scale, starting from where we clicked.
+            # The first view is at a whole zoom level, recognised or not: a recognised size a
+            # tenth of a percent out is half a pixel across the world, 15 km.
             world = (
-                projection.world_px if level is last else first_world / 2.0 ** round(level.halvings)
+                projection.world_px
+                if level is last and zoom_outs
+                else first_world / 2.0 ** round(level.halvings)
             )
             y = min(max(my + (flag.y - pin.y) / world, 0.0), 1.0)
             a_lat, a_lon = inverse_mercator(mx + (flag.x - pin.x) / world, y)

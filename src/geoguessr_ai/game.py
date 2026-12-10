@@ -1297,11 +1297,15 @@ class OpenGuessrBot:
             reading.screenshot.save(folder / "result.png")
         for notch, screenshot in enumerate(reading.zoomed_out, start=1):
             screenshot.save(folder / f"result_out_{notch}.png")
+        for step, screenshot in enumerate(reading.zoomed_in, start=1):
+            screenshot.save(folder / f"result_in_{step}.png")
         path = folder / "round.json"
         info = json.loads(path.read_text(encoding="utf-8"))
         info["answer"] = None if reading.answer is None else asdict(reading.answer)
         if reading.problem:
             info["answer_problem"] = reading.problem
+        if reading.closer:
+            info["answer_closer"] = reading.closer
         _write_round(path, info)
 
 

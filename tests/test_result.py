@@ -55,9 +55,9 @@ class FakeResultScreen:
     """A result map at any zoom, drawn from the land mask, with our pin and the answer's flag,
     and in a multiplayer room the pins of ``others``."""
 
-    def __init__(self, projection, pin=MADRID, flag=LISBON, show_flag=True, others=()):
+    def __init__(self, projection, pin=MADRID, flag=LISBON, show_flag=True, others=(), drawn_off=(0, 0)):
         self.projection, self.pin, self.flag, self.show_flag = projection, pin, flag, show_flag
-        self.others = others
+        self.others, self.drawn_off = others, drawn_off
 
     def grab(self, region):
         assert region == REGION
@@ -71,7 +71,8 @@ class FakeResultScreen:
         for place in (*self.others, self.pin):
             paint(rgb, "pin", *p.to_pixel(*place, region.width), PIN_RED)
         if self.show_flag:  # the game draws the flag over the pin
-            paint(rgb, "flag", *p.to_pixel(*self.flag, region.width), FLAG_BLACK)
+            x, y = p.to_pixel(*self.flag, region.width)
+            paint(rgb, "flag", x + self.drawn_off[0], y + self.drawn_off[1], FLAG_BLACK)
         return Image.fromarray(rgb.round().astype(np.uint8))
 
 
@@ -79,8 +80,9 @@ class FakeControls:
     """Each wheel notch halves the map's scale around the cursor, like Leaflet does, until the
     world is ``widest`` pixels across: the notch that gets there goes only part of the way."""
 
-    def __init__(self, screen, widest=0.0):
+    def __init__(self, screen, widest=0.0, takes_zoom_ins=True, zoom_in_by=2.0):
         self.screen, self.notches, self.widest, self.t = screen, 0, widest, 0.0
+        self.zoom_ins, self.takes_zoom_ins, self.zoom_in_by = 0, takes_zoom_ins, zoom_in_by
 
     def now(self):
         return self.t
@@ -92,7 +94,20 @@ class FakeControls:
         pass
 
     def scroll(self, p, clicks):
-        assert clicks < 0, "the reader only ever zooms out"
+        if clicks > 0:  # on our pin and the flag, once the answer is read
+            for _ in range(clicks):
+                if self.takes_zoom_ins:
+                    q = self.screen.projection
+                    by = self.zoom_in_by
+                    self.screen.projection = q.zoomed(p.x - REGION.left, p.y - REGION.top, by)
+                self.zoom_ins += 1
+            return
+        if self.zoom_ins:  # back out again, after zooming in on our pin
+            for _ in range(-clicks):
+                q = self.screen.projection
+                by = 1 / self.zoom_in_by
+                self.screen.projection = q.zoomed(p.x - REGION.left, p.y - REGION.top, by)
+            return
         for _ in range(-clicks):
             cx, cy = p.x - REGION.left, p.y - REGION.top
             q = self.screen.projection
@@ -114,6 +129,64 @@ def test_markers_are_found_at_any_display_scale():
     pin, flag = find_marker(red, "pin", scale), find_marker(dark, "flag", scale)
     assert pin.score > 0.9 and math.dist((pin.x, pin.y), (150, 200)) < 2.5
     assert flag.score > 0.9 and math.dist((flag.x, flag.y), (300, 120)) < 2.5
+
+
+@pytest.mark.parametrize("zoom_in_by, notches", [(2.0, 8), (4.0, 4)])
+def test_the_answer_is_measured_again_zoomed_in_on_our_pin_and_the_flag(zoom_in_by, notches):
+    """A random guess is a world away, so the result map opens on the whole world, about 40 km
+    a pixel. The game draws the flag a couple of pixels off where the template puts its foot:
+    80 km. Measured from 16 times closer, that's a sixteenth of it, leaving what the map
+    recognised a tenth of a percent too big puts it out by."""
+    bogota = (4.71, -74.07)
+
+    def screen():
+        return FakeResultScreen(fitted(2_048, MADRID, bogota), flag=bogota, drawn_off=(2.0, 1.0))
+
+    rough_screen = screen()
+    rough = ResultReader(rough_screen, FakeControls(rough_screen), REGION, zoom_ins=0).read(*MADRID)
+    close_screen = screen()
+    controls = FakeControls(close_screen, zoom_in_by=zoom_in_by)  # 4 on Chrome in WSL
+
+    reading = ResultReader(close_screen, controls, REGION).read(*MADRID)
+
+    assert haversine_km(rough.answer.lat, rough.answer.lon, *bogota) > 60
+    assert reading.answer.zoom_ins == 4
+    assert haversine_km(reading.answer.lat, reading.answer.lon, *bogota) < 15
+    assert controls.zoom_ins == notches  # in on the pin, and on the flag, 4 levels each
+
+
+def test_a_map_that_wont_zoom_in_keeps_the_answer_as_read():
+    screen = FakeResultScreen(fitted(24_576))
+    controls = FakeControls(screen, takes_zoom_ins=False)
+
+    reading = ResultReader(screen, controls, REGION).read(*MADRID)
+
+    assert reading.answer.zoom_ins == 0
+    assert haversine_km(reading.answer.lat, reading.answer.lon, *LISBON) < 10
+
+
+@pytest.mark.parametrize("drift, refined", [(3, True), (60, False)])
+def test_zoomed_back_out_off_where_it_was_the_flag_is_found_again(drift, refined):
+    """Chrome's map comes back a few pixels from where it was, zoomed back out from our pin: the
+    flag is put right from where it is found then. Far off, the map may not be the same view."""
+    bogota = (4.71, -74.07)
+    screen = FakeResultScreen(fitted(2_048, MADRID, bogota), flag=bogota, drawn_off=(2.0, 1.0))
+    controls = FakeControls(screen)
+    scroll = controls.scroll
+    backs = []
+
+    def drifts(p, clicks):
+        scroll(p, clicks)
+        if clicks < 0 and controls.zoom_ins:
+            backs.append(p)
+            if len(backs) == controls.zoom_ins:  # all the way back out from our pin
+                screen.projection = screen.projection.panned(drift, 0)
+
+    controls.scroll = drifts
+    reading = ResultReader(screen, controls, REGION).read(*MADRID)
+
+    assert (reading.answer.zoom_ins == 4) == refined
+    assert haversine_km(reading.answer.lat, reading.answer.lon, *bogota) < (15 if refined else 100)
 
 
 def test_reads_the_answer_after_zooming_out():

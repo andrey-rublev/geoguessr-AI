@@ -47,7 +47,7 @@ from .botrun import (
 from .config import REPO, wsl_command, wsl_distros
 from .fetch import PACKS
 from .geo import inverse_mercator, mercator_xy
-from .lineup import BY_NAME, DEFAULT, LINEUP, MODELS
+from .lineup import BY_NAME, DEFAULT, LINEUP, MODELS, brain_name
 
 PAGE = Path(__file__).with_name("desktop.html")
 BORDERS = Path(__file__).with_name("knowledge") / "borders.json"
@@ -107,6 +107,17 @@ def land_rows(
     lat, lon = inverse_mercator(x, top + (y + 0.5) / columns)
     land = globe.is_land(np.clip(lat, -89.9, 89.9), np.clip(lon, -179.9, 179.9))
     return ["".join("1" if dot else "0" for dot in row) for row in land]
+
+
+def download_mb(name: str) -> int | None:
+    """How much downloading a model takes beyond the one the app downloads first, in MB: its own
+    pack and those it goes on from."""
+    size, pack = 0, PACKS.get(name)
+    while pack is not None and name != DEFAULT:
+        size += pack.size
+        name = pack.after
+        pack = PACKS.get(name) if name else None
+    return round(size / 1e6) or None
 
 
 def model_is_here() -> bool:
@@ -174,7 +185,7 @@ class App:
                     "name": b.name,
                     "title": b.title,
                     "says": b.says,
-                    "download_mb": round(PACKS[b.name].size / 1e6) if b.name in PACKS else None,
+                    "download_mb": download_mb(b.name),
                 }
                 for b in LINEUP
             ],
@@ -477,7 +488,7 @@ def handler_for(app: App, port_host: str) -> type[BaseHTTPRequestHandler]:
                 if run is not None and run.progress.screen:
                     webbrowser.open(run.progress.screen)
             elif route == "/setup" and data.get("what") in ("wsl", "ubuntu", "model"):
-                model = data.get("model", DEFAULT)
+                model = brain_name(data.get("model", DEFAULT))
                 if model not in PACKS:
                     raise ValueError("There's no such model to download.")
                 app.set_up(data["what"], model)

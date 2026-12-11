@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/andrey-rublev/geoguessr-AI)](https://github.com/andrey-rublev/geoguessr-AI/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/andrey-rublev/geoguessr-AI)](LICENSE)
 
-An AI that plays [OpenGuessr](https://openguessr.com) by looking at the screen and moving a mouse. It never reads the page's code, and it learns from the rounds it plays. On 1,338 held-out rounds it averages about 3,770 of OpenGuessr's 5,000 points a round.
+An AI that plays [OpenGuessr](https://openguessr.com) by looking at the screen and moving a mouse. It never reads the page's code, and it learns from the rounds it plays. On 2,309 held-out rounds its best model, Olympian, averages about 4,200 of OpenGuessr's 5,000 points a round.
 
 For fun and learning. Only play it against friends who know it's a bot, never in ranked or public games.
 
@@ -37,11 +37,11 @@ Enter the room's code and press **Start the bot**, or choose **Solo game** and h
 
 A bot can play in each place at once, and on up to three hidden screens, say collecting rounds on two of them: pick a place, or a screen's number, to see its game or start one there. Each bot takes 2 GB or more of memory.
 
-The map joins each guess to its answer: scroll to zoom, drag to move, and click a round to see it. To make it easier to beat, use **How it plays**: one view only (NMPZ) scores about 3,510 a round instead of 3,770, and turning off signs lowers it further. **Speed mode** guesses at once from the view each round starts with, without turning, walking or looking up.
+The map joins each guess to its answer: scroll to zoom, drag to move, and click a round to see it. To make it easier to beat, use **How it plays**: one view only (NMPZ) scores about 260 points a round fewer, and turning off signs lowers it further. **Speed mode** guesses at once from the view each round starts with, without turning, walking or looking up.
 
 **Collect rounds** plays only to save rounds to train on: it looks around, then guesses at random, with no model needed.
 
-**Who plays** picks the model: **Hermes**, the one the app downloads, or **Zeus**, the strongest, trained on twice the photos. The app offers to download Zeus too, about 455 MB more, or run `geoguessr-ai fetch-model --model zeus`.
+**Who plays** picks the model, from weakest to best: **Hero**, the one the app downloads, about 3,670 points a round; **Demigod**, about 4,000; and **Olympian**, about 4,200, trained on 2 million Google Street View photos too. The app offers to download Demigod (about 720 MB more) and Olympian (about 1.9 GB more, with Demigod's), or run `geoguessr-ai fetch-model --model olympian`. Olympian learned from World StreetView 500k, so like it, it's for non-commercial use only.
 
 ## From a terminal
 
@@ -72,7 +72,7 @@ Training runs cool, on a quarter of the CPU's threads, resting as long as it wor
 | `--screen N` | With `--hidden`, which of its screens to play on, 1 to 3, the second watched at `localhost:6081` |
 | `--browser` | Plays in a muted browser window of its own: `play` starts a game there, and for `friends`, join the room there or use `--join` |
 | `--rounds N` | How many rounds to play (`friends` plays as many as the host starts) |
-| `--model zeus` | Which model plays: `hermes` (the default) or `zeus`, or a model's file |
+| `--model olympian` | Which model plays: `hero` (the default), `demigod` or `olympian`, or a model's file |
 | `--collect` | Saves each round to train on, guessing at random: no model, signs, walking or looking up |
 | `--speed` | Guesses at once from the first view, thinking quickly: no turning, walking or looking up |
 | `--nmpz` | One view a round: for a game with NMPZ on, or to make it easier to beat |

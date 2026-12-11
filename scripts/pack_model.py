@@ -1,11 +1,16 @@
-"""Pack a model and the photos it votes with for a release, for `geoguessr-ai fetch-model`:
+r"""Pack a model and the photos it votes with for a release, for `geoguessr-ai fetch-model`:
 
     python scripts/pack_model.py geoguessr-model-1.zip --shards 0 1 2 3 4
     gh release create model-1 geoguessr-model-1.zip --title "The model" --notes "..."
 
-Zeus goes on from Hermes's pack, so its own holds only the photos Hermes's hasn't:
+Each goes on from the pack before, so holds only the photos that one hasn't: Demigod from Hero's,
+and Olympian from Demigod's, with World StreetView 500k's photos, one to a panorama:
 
-    python scripts/pack_model.py geoguessr-zeus-1.zip --model models/zeus.pt --shards 5 6 7 8 9
+    python scripts/pack_model.py geoguessr-demigod-1.zip --shards 5 6 7 8 9 \
+        --model models/demigod.pt
+    python scripts/sv500k_panoramas.py sv500k-panoramas.npz
+    python scripts/pack_model.py geoguessr-olympian-1.zip --also sv500k-panoramas.npz \
+        --model models/olympian.pt
 
 Then put what it prints in src/geoguessr_ai/fetch.py. Run from the repo. Only embeddings go in, no
 pictures: what the model learned from, not what it saw. The rounds played go in as places, one to a
@@ -50,8 +55,9 @@ def played_as_places() -> bytes:
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("out", type=Path)
 parser.add_argument("--model", default="models/geoguessr.pt")
+parser.add_argument("--shards", type=int, nargs="*", default=[], help="the photo shards it holds")
 parser.add_argument(
-    "--shards", type=int, nargs="+", required=True, help="the photo shards it holds"
+    "--also", type=Path, nargs="*", default=[], help="more embedded photos, put beside the shards"
 )
 args = parser.parse_args()
 
@@ -60,6 +66,9 @@ with zipfile.ZipFile(args.out, "w", zipfile.ZIP_STORED) as pack:  # they hardly 
         path = EMBEDDINGS / f"osv5m-train-{shard:02d}.npz"
         print(f"Adding {path.as_posix()}")
         pack.write(path, path.as_posix())
+    for extra in args.also:
+        print(f"Adding {extra.as_posix()}")
+        pack.write(extra, (EMBEDDINGS / extra.name).as_posix())
     played = played_as_places()
     print(f"Adding the rounds played, {len(played) / 1e6:.0f} MB")
     pack.writestr((EMBEDDINGS / PLAYED).as_posix(), played)

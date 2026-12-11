@@ -4,7 +4,7 @@ this project's releases, the image model from Hugging Face, and the sign reader'
 says is for reading, and the desktop app follows it, which ``Fetching ...: 12%`` lines are for.
 
     geoguessr-ai fetch-model
-    geoguessr-ai fetch-model --model zeus
+    geoguessr-ai fetch-model --model olympian
 """
 
 from __future__ import annotations
@@ -39,20 +39,28 @@ class Pack:
 
 
 PACKS = {
-    "hermes": Pack(
+    "hero": Pack(
         "the model",
         f"{RELEASES}/model-1/geoguessr-model-1.zip",
         "353a89f334033dd200b2b44b935ce04ecf0fdb1dbef2793320ca7495526aaf0d",
         440787323,
         "models/geoguessr.pt",
     ),
-    "zeus": Pack(
-        "Zeus",
-        f"{RELEASES}/zeus-1/geoguessr-zeus-1.zip",
-        "ef7993bce25c11c85d7e146d7a10c7d773bb33ed5341477c3ceb65e340ae1c42",
-        455066909,
-        "models/zeus.pt",
-        after="hermes",
+    "demigod": Pack(
+        "Demigod",
+        f"{RELEASES}/demigod-1/geoguessr-demigod-1.zip",
+        "00cc6c568e0f1eee60e93261649e7e1a98fcdce2fc1016ca8a5059591715f95b",
+        722782967,
+        "models/demigod.pt",
+        after="hero",
+    ),
+    "olympian": Pack(
+        "Olympian",
+        f"{RELEASES}/olympian-1/geoguessr-olympian-1.zip",
+        "e94c9a28e20d6099e7ff2fdf99d4456745778abe4ed46a56ca022eebf3cf263d",
+        1141317045,
+        "models/olympian.pt",
+        after="demigod",
     ),
 }
 PACK_PLACES = ("models", "data/embeddings")
@@ -237,7 +245,7 @@ def fetch_pack(name: str, root: Path) -> None:
 def fetch_model(
     root: Path = Path("."),
     steps: tuple[Callable[[], None], ...] | None = None,
-    name: str = "hermes",
+    name: str = "hero",
 ) -> None:
     """Fetch all the bot plays with, into ``root``, which plays from there: the model ``name``."""
     fetch_pack(name, root)

@@ -1260,6 +1260,9 @@ const WHERE_NAMES = {
   hidden: "Hidden screen", "hidden-2": "Hidden screen 2", "hidden-3": "Hidden screen 3",
   browser: "Its own browser window", screen: "This screen",
 };
+// The model the app downloads first, and what the models were called before, as saved choices say.
+const HOME_MODEL = "hero";
+const OLD_MODEL_NAMES = { zeus: "demigod", hermes: "hero" };
 const formatCode = (text) => {
   const code = text.replace(/[^0-9a-z]/gi, "").toUpperCase().slice(0, 6);
   return code.length > 3 ? `${code.slice(0, 3)}-${code.slice(3)}` : code;
@@ -1271,7 +1274,7 @@ function chosen() {
     room: $("#room").value,
     where: watching(),
     rounds: Number($("#rounds").value),
-    model: (document.querySelector("[name=model]:checked") || { value: "hermes" }).value,
+    model: (document.querySelector("[name=model]:checked") || { value: HOME_MODEL }).value,
     speed: $("#speed").checked,
     collect: $("#collect").checked,
     nmpz: $("#nmpz").checked,
@@ -1284,7 +1287,8 @@ function chosen() {
 function restore(saved) {
   const where = saved.where && isHidden(saved.where) ? "hidden" : saved.where;
   const screen = where === "hidden" ? String(HIDDEN.indexOf(saved.where) + 1) : null;
-  for (const [name, value] of [["mode", saved.mode], ["where", where], ["screen", screen], ["model", saved.model]]) {
+  const model = OLD_MODEL_NAMES[saved.model] || saved.model;
+  for (const [name, value] of [["mode", saved.mode], ["where", where], ["screen", screen], ["model", model]]) {
     const radio = document.querySelector(`[name=${name}][value="${value}"]`);
     if (radio) radio.checked = true;
   }
@@ -1312,11 +1316,11 @@ function drawLineup(setup) {
       row.innerHTML = '<input type="radio" name="model"><span class="place-name"></span><span class="place-says"></span>';
       const [radio, name, says] = row.children;
       radio.value = brain.name;
-      radio.checked = brain.name === "hermes";
+      radio.checked = brain.name === HOME_MODEL;
       name.textContent = brain.title;
       says.id = `${brain.name}-says`;
       list.append(row);
-      if (brain.name !== "hermes" && brain.download_mb) {
+      if (brain.name !== HOME_MODEL && brain.download_mb) {
         const get = document.createElement("button");
         get.type = "button";
         get.className = "set-up";
@@ -1330,19 +1334,19 @@ function drawLineup(setup) {
     if (wanted) restore({ model: wanted });
   }
   for (const brain of setup.lineup || []) {
-    // Without Hermes, the button below offers to download it.
-    const here = brain.name === "hermes" || !setup.models || setup.models[brain.name] !== false;
+    // Without Hero, the button below offers to download it.
+    const here = brain.name === HOME_MODEL || !setup.models || setup.models[brain.name] !== false;
     const radio = document.querySelector(`[name=model][value="${brain.name}"]`);
     radio.disabled = !here;
     radio.closest(".place").classList.toggle("missing", !here);
     const failed = setup.fetched === brain.name && setup.fetch_failed;
     $(`#${brain.name}-says`).textContent = here ? brain.says : failed ? `${brain.says} ${failed}` : `${brain.says} Not on this computer.`;
-    if (!here && radio.checked) document.querySelector("[name=model][value=hermes]").checked = true;
+    if (!here && radio.checked) document.querySelector(`[name=model][value="${HOME_MODEL}"]`).checked = true;
     const get = $(`#get-${brain.name}`);
     if (get) {
-      // Hermes's own download comes first: the button below offers it.
+      // Hero's own download comes first: the button below offers it.
       get.hidden = here || Boolean(setup.fetching) || setup.model === false;
-      get.textContent = failed ? "Try again" : `Download ${brain.title} (about ${brain.download_mb} MB)`;
+      get.textContent = failed ? "Try again" : `Download ${brain.title} (about ${brain.download_mb.toLocaleString("en")} MB)`;
     }
   }
 }
@@ -1378,7 +1382,7 @@ function drawChoices() {
   $("#set-up-ubuntu").textContent = setup.wsl === false ? "Install WSL" : "Set it up";
   const fetching = setup.fetching;
   $("#set-up-model").hidden = setup.model !== false || Boolean(fetching);
-  $("#set-up-model").textContent = setup.fetched === "hermes" && setup.fetch_failed ? "Try again" : "Download it (about 2.2 GB)";
+  $("#set-up-model").textContent = setup.fetched === HOME_MODEL && setup.fetch_failed ? "Try again" : "Download it (about 2.2 GB)";
   $("#fetching").hidden = !fetching;
   if (fetching) {
     const known = fetching.percent !== null;
@@ -1397,9 +1401,9 @@ function drawChoices() {
   go.textContent = stopping ? "Stopping…" : running ? (others ? "Stop this bot" : "Stop the bot") : "Start the bot";
   let blocked = "";
   if (!running) {
-    if (fetching) blocked = setup.fetched === "hermes" ? "It's getting what it plays with: it only takes this once." : `It's getting ${fetching.what}.`;
-    else if (setup.model === false && !picks.collect) blocked = (setup.fetched === "hermes" && setup.fetch_failed) || "It has no model to play with yet.";
-    else if (!picks.collect && picks.model !== "hermes" && setup.models && setup.models[picks.model] === false) blocked = "That model isn't on this computer.";
+    if (fetching) blocked = setup.fetched === HOME_MODEL ? "It's getting what it plays with: it only takes this once." : `It's getting ${fetching.what}.`;
+    else if (setup.model === false && !picks.collect) blocked = (setup.fetched === HOME_MODEL && setup.fetch_failed) || "It has no model to play with yet.";
+    else if (!picks.collect && picks.model !== HOME_MODEL && setup.models && setup.models[picks.model] === false) blocked = "That model isn't on this computer.";
     else if (isHidden(picks.where) && checking) blocked = "Checking the hidden screen is set up…";
     else if (isHidden(picks.where) && setup.ubuntu === false) blocked = "Set up the hidden screen, or choose another place.";
     else if (picks.where === "browser" && setup.chrome === false) blocked = "Its own window needs Playwright.";

@@ -41,29 +41,44 @@ class Brain:
         return any(isinstance(try_to_load_from_cache(self.backbone, name), str) for name in weights)
 
 
-# Zeus grows with `geoguessr-ai train --model models/zeus.pt --shards ...`.
+# Olympian grows with `geoguessr-ai train --model models/olympian.pt --shards ...`.
 LINEUP = (
     Brain(
-        "zeus",
-        "Zeus",
-        "The strongest: trained on 4.9 million photos, 2 million from Google Street View,"
-        " and every round played since.",
-        "zeus.pt",
+        "olympian",
+        "Olympian",
+        "The best: trained on 6.9 million photos, 2 million of them from Google Street View, and"
+        " 21,000 rounds played. About 4,200 points a round.",
+        "olympian.pt",
         IMAGE_MODEL,
     ),
     Brain(
-        "hermes",
-        "Hermes",
-        "The one the app downloads. About 3,770 points a round.",
+        "demigod",
+        "Demigod",
+        "In between: trained on 4.9 million photos. About 4,000 points a round.",
+        "demigod.pt",
+        IMAGE_MODEL,
+    ),
+    Brain(
+        "hero",
+        "Hero",
+        "The one the app downloads first. About 3,670 points a round.",
         "geoguessr.pt",
         IMAGE_MODEL,
     ),
 )
-DEFAULT = "hermes"
+DEFAULT = "hero"
 BY_NAME = {brain.name: brain for brain in LINEUP}
+OLD_NAMES = {"zeus": "demigod", "hermes": "hero"}
+"""What the models were called before, as saved choices and commands may still say."""
+
+
+def brain_name(text: object) -> str | None:
+    """A model's name in the lineup from ``text``, which may be an old name, or None."""
+    name = OLD_NAMES.get(str(text).lower(), str(text).lower())
+    return name if name in BY_NAME else None
 
 
 def model_path(text: str) -> Path:
-    """A model's file from its name, like ``hermes``, or a path to one."""
-    brain = BY_NAME.get(text.lower())
-    return Path(text) if brain is None else brain.path
+    """A model's file from its name, like ``hero``, or a path to one."""
+    name = brain_name(text)
+    return Path(text) if name is None else BY_NAME[name].path

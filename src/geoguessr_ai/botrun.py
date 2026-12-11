@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .config import HIDDEN_SCREENS, REPO, wsl_command
 from .geo import openguessr_score
-from .lineup import BY_NAME, DEFAULT
+from .lineup import DEFAULT, brain_name
 
 MODES = ("friends", "play")
 HIDDEN = ("hidden", *(f"hidden-{n}" for n in range(2, HIDDEN_SCREENS + 1)))
@@ -116,7 +116,7 @@ class Choices:
             bool(data.get("walk", True)),
             bool(data.get("sun", True)),
             bool(data.get("speed")),
-            data.get("model") if data.get("model") in BY_NAME else DEFAULT,
+            brain_name(data.get("model")) or DEFAULT,
             bool(data.get("collect")),
         )
 

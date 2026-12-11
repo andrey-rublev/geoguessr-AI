@@ -203,12 +203,12 @@ def test_a_wrong_room_code_comes_back_to_say_so(served):
 
 
 def test_wont_start_with_a_model_this_computer_hasnt_got(served):
-    served.app.setup["models"] = {"zeus": False, "hermes": False}
+    served.app.setup["models"] = {"olympian": False, "demigod": False, "hero": False}
     with pytest.raises(urllib.error.HTTPError) as wrong:
-        served.post("/start", {"mode": "play", "where": "browser", "model": "zeus"})
+        served.post("/start", {"mode": "play", "where": "browser", "model": "olympian"})
 
     assert wrong.value.code == 400
-    assert json.loads(wrong.value.read())["error"] == "Zeus isn't on this computer."
+    assert json.loads(wrong.value.read())["error"] == "Olympian isn't on this computer."
     assert served.app.runs == {}
 
 
@@ -355,16 +355,16 @@ def test_follows_the_model_as_it_downloads_with_no_window(served, monkeypatch):
     assert app.setup["fetching"] is None and app.setup["fetch_failed"] == ""
 
 
-def test_downloads_zeus_when_asked_and_no_model_it_hasnt_got(served, monkeypatch):
+def test_downloads_demigod_when_asked_and_no_model_it_hasnt_got(served, monkeypatch):
     monkeypatch.setattr(desktop, "ubuntu_is_set_up", lambda: True)
     app = served.app
     app.fetcher_program = [sys.executable, "-c", "import sys; print(sys.argv[1:]); exit(1)"]
 
-    served.post("/setup", {"what": "model", "model": "zeus"})
+    served.post("/setup", {"what": "model", "model": "zeus"})  # as it was called
     until_fetched(app)
 
-    assert app.setup["fetched"] == "zeus"
-    assert app.setup["fetch_failed"] == "['fetch-model', '--model', 'zeus']"
+    assert app.setup["fetched"] == "demigod"
+    assert app.setup["fetch_failed"] == "['fetch-model', '--model', 'demigod']"
     with pytest.raises(urllib.error.HTTPError) as wrong:
         served.post("/setup", {"what": "model", "model": "../evil"})
     assert wrong.value.code == 400
@@ -687,3 +687,11 @@ def test_only_a_hidden_screen_opens_in_a_browser(served):
         served.post("/open-screen", {"where": "browser"})
     assert nowhere.value.code == 400
     served.post("/open-screen", {"where": "hidden-3"})  # nothing there to open, which is fine
+
+
+def test_a_models_download_counts_the_packs_it_goes_on_from_too():
+    packs = desktop.PACKS
+    assert desktop.download_mb("hero") is None
+    assert desktop.download_mb("demigod") == round(packs["demigod"].size / 1e6)
+    both = packs["olympian"].size + packs["demigod"].size
+    assert desktop.download_mb("olympian") == round(both / 1e6)

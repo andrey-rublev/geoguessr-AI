@@ -20,12 +20,12 @@ from .config import (
     wsl_command,
 )
 from .knowledge.evidence import DEFAULT_COVERAGE_STRENGTH
-from .lineup import BY_NAME, model_path
+from .lineup import BY_NAME, DEFAULT, brain_name, model_path
 from .model.backbone import DEFAULT_BACKBONE
 from .model.geocells import DEFAULT_GAME_PRIOR_STRENGTH, DEFAULT_PRIOR_STRENGTH
 
 DEFAULT_MODEL = Path("models/geoguessr.pt")
-MODEL_HELP = f"{', '.join(BY_NAME)}, or a model's file (default: hermes)"
+MODEL_HELP = f"{', '.join(BY_NAME)}, or a model's file (default: {DEFAULT})"
 DEFAULT_DATA = Path("data/osv5m")
 DEFAULT_EMBEDDINGS = Path("data/embeddings")
 DEFAULT_ROUNDS = DEFAULT_EMBEDDINGS / DEFAULT_BACKBONE.replace("/", "__") / "openguessr-rounds.npz"
@@ -860,9 +860,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--model",
-        choices=["hermes", "zeus"],
-        default="hermes",
-        help="which: hermes (the default), or zeus, which needs about 455 MB more",
+        type=lambda text: brain_name(text) or text,
+        choices=list(BY_NAME),
+        default=DEFAULT,
+        help=f"which: {DEFAULT} (the default), demigod or olympian, each a download more",
     )
 
     p = add(

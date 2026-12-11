@@ -78,17 +78,24 @@ def test_each_hidden_screen_after_the_first_is_asked_for_by_its_number():
 
 
 def test_collecting_asks_for_nothing_but_the_rounds():
-    choices = Choices(mode="play", collect=True, model="zeus", speed=True, signs=False, walk=False)
+    choices = Choices(
+        mode="play", collect=True, model="olympian", speed=True, signs=False, walk=False
+    )
     assert choices.arguments() == ["play", "--rounds", "5", "--hidden", "--collect"]
     assert Choices.read({"mode": "play", "where": "hidden", "collect": True}).collect
 
 
-def test_a_model_not_in_the_lineup_is_played_as_hermes():
-    for model in ("../secret.pt", "apollo"):
+def test_a_model_not_in_the_lineup_is_played_as_hero():
+    for model in ("../secret.pt", "apollo", "hermes"):
         choices = Choices.read({"mode": "play", "where": "hidden", "model": model})
-        assert choices.model == "hermes" and "--model" not in choices.arguments()
+        assert choices.model == "hero" and "--model" not in choices.arguments()
+    choices = Choices.read({"mode": "play", "where": "hidden", "model": "olympian"})
+    assert choices.arguments()[-2:] == ["--model", "olympian"]
+
+
+def test_a_model_chosen_by_its_old_name_is_played_by_its_new_one():
     choices = Choices.read({"mode": "play", "where": "hidden", "model": "zeus"})
-    assert choices.arguments()[-2:] == ["--model", "zeus"]
+    assert choices.model == "demigod" and choices.arguments()[-2:] == ["--model", "demigod"]
 
 
 def test_a_rooms_code_is_tidied_and_checked():
